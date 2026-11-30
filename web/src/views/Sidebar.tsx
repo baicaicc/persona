@@ -435,6 +435,22 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} hint={directionHint(counts.get(c.session_id), t) || undefined} hintFull keepTrailing showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />
   );
 
+  // Recent's Show more / Show less, under its rows with or without the Recent level
+  const recentMoreButtons = (recentLeft > 0 || recentLess) && (
+    <div className="relative z-10 flex flex-wrap">
+      {recentLeft > 0 && (
+        <button type="button" onClick={() => setRecentMore(recentMore + 1)} className={MORE_BUTTON}>
+          {t("sidebar.show_more", { count: Math.min(recentCount, recentLeft) })}
+        </button>
+      )}
+      {recentLess && (
+        <button type="button" onClick={() => setRecentMore(0)} className={MORE_BUTTON}>
+          {t("sidebar.show_less")}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
@@ -499,30 +515,23 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 <Suspense fallback={null}>
                   <SidebarConversationArrange rows={ownChats} row={recentRow} onClose={() => setArranging(false)} />
                 </Suspense>
-              ) : recent.length > 0 && (
+              ) : recent.length > 0 && (directions.length === 0 ? (
+                // with no 常驻 chats there is one list: no Recent level over it, its rows one indent in like the section's
+                <>
+                  {recent.map(recentRow)}
+                  {recentMoreButtons}
+                </>
+              ) : (
                 <>
                   <SubHeading label={t("sidebar.recent_chats")} folded={recentFolded} onToggle={toggleRecent} help={t("sidebar.recent_chats_help")} tally={recentFolded && <UnreadTally n={unreadRecent} />} />
                   <Collapse open={!recentFolded} sidebarFold>
                     <div className="sidebar-indent" inert={recentFolded || undefined}>
                       {recent.map(recentRow)}
-                      {(recentLeft > 0 || recentLess) && (
-                        <div className="relative z-10 flex flex-wrap">
-                          {recentLeft > 0 && (
-                            <button type="button" onClick={() => setRecentMore(recentMore + 1)} className={MORE_BUTTON}>
-                              {t("sidebar.show_more", { count: Math.min(recentCount, recentLeft) })}
-                            </button>
-                          )}
-                          {recentLess && (
-                            <button type="button" onClick={() => setRecentMore(0)} className={MORE_BUTTON}>
-                              {t("sidebar.show_less")}
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      {recentMoreButtons}
                     </div>
                   </Collapse>
                 </>
-              )}
+              ))}
               {assistant && (
                 <NavRow k="history" reg={reg} hover={hover} active={activeKey === "history"} to={{ name: "history" }} go={go} icon="list"
                   label={t("sidebar.all_chats")}
@@ -1045,7 +1054,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     byUpdate,
     hold: engaged,
     filters: narrowed,
-    bar: <GroupingBar groupings={groupings} selection={grouping} onChoose={chooseGrouping} />,
+    bar: null,
     query: listQuery,
     // the to-dos' failure under the chips, lined up with the list's own errors below (the chips' row is padded)
     chips: <>{showFilter && <PagedFilterChips filters={dimFilters} machines={machines} />}{todosUnread && <div className="-mx-1"><TodosUnread /></div>}</>,
@@ -1098,12 +1107,13 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       {foldable ? (
         <button type="button" aria-expanded={!folded} onClick={toggleBlock} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left text-[11px] font-semibold text-ink-3 hover:text-ink-2">
           <span className="min-w-0 truncate">Agents</span>
-          <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 opacity-0 transition-[opacity,transform] group-hover/sec:opacity-100 [@media(hover:none)]:opacity-100" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+          <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
         </button>
       ) : (
         <span className={AGENTS_TITLE}>Agents</span>
       )}
       {folded && <StateTally counts={tallyCounts} />}
+      {!folded && <GroupingBar groupings={groupings} selection={grouping} onChoose={chooseGrouping} />}
       <GroupFoldButton groups={groupsRef} onAction={() => hover(null)} block={foldable ? { folded, toggle: toggleBlock } : undefined} flat={chatList} />
       {showFilter && <PagedFilterButton filters={dimFilters} machines={machines} chatList={chatList} onToggleChatList={() => { setChatList(!chatList); hover(null); }} />}
       {listItems.length > 0 && <ListMenuButton open={Boolean(listMenu.anchor)} onClick={listMenu.open} />}
@@ -1416,9 +1426,9 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     : null;
   // Only inputs the tree reads rebuild it; unchanged nodes keep their objects so their rows' memo holds.
   const lastTodoTree = useRef<TodoTree | undefined>(undefined);
-  // its groups of agents on no to-do stay listed while empty, to say what would be there (#6458); not while a filter or a
-  // search narrows the list, nor in a list with no agent at all
-  const keepEmptyGroups = !filtered && live.length + offline.length > 0;
+  // its groups of agents on no to-do are listed only when they hold one: an empty "Not on a to-do 0" under every list
+  // said what would be there (#6458) each time, the ⓘ beside a group's title says it when there is something
+  const keepEmptyGroups = false;
   const todoTree = useMemo(() => {
     if (shownGrouping !== "todo" || !todosLoaded) return undefined;
     const options = { keepEmpty: keepEmptyGroups, compareSessions: rowOrder };
@@ -1547,12 +1557,13 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         {foldable ? (
           <button type="button" aria-expanded={!folded} onClick={toggleBlock} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left text-[11px] font-semibold text-ink-3 hover:text-ink-2">
             <span className="min-w-0 truncate">Agents</span>
-            <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 opacity-0 transition-[opacity,transform] group-hover/sec:opacity-100 [@media(hover:none)]:opacity-100" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+            <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
           </button>
         ) : (
           <span className={AGENTS_TITLE}>Agents</span>
         )}
         {folded && <SessionTally sessions={live} folded />}
+        {!folded && <GroupingBar groupings={availableGroupings} selection={shownGrouping} onChoose={chooseGroupingOutOfChatList} />}
         <GroupFoldButton groups={groupsRef} onAction={() => hover(null)} block={foldable ? { folded, toggle: toggleBlock } : undefined} flat={chatList} />
         {/* the Filter beside the list's other menu buttons, its count on it (#6589; it sat beside the list's own search field) */}
         {showFilter && <AgentFilterButton filters={dimFilters} onChange={setDimFilters} facets={facets} chatList={chatList} onToggleChatList={toggleChatList} />}
@@ -1562,7 +1573,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
       </div>
       <Collapse open={!folded} sidebarFold>
-        <GroupingBar groupings={availableGroupings} selection={shownGrouping} onChoose={chooseGroupingOutOfChatList} />
         <FilterBar selection={filter} counts={filterTotals} onChoose={choose} />
       </Collapse>
       </div>
@@ -1713,32 +1723,30 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   );
 }
 
-/** How Agents are grouped (#2812): one segment per grouping, "By to-do" first, above the quick filter. The segments say
- *  the short name (To-do / Machine…) so all five fit the sidebar's width on one line; the full name is their label. */
+/** How Agents are grouped (#2812): a button on the Agents title row naming the grouping ("By to-do"), its menu the
+ *  groupings as a radio set. It took a row of five segments under the title before; the choice changes seldom, the
+ *  list under it daily. With one grouping offered there is nothing to choose and no button. */
 const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }: { groupings: readonly { key: AgentGrouping; label: string; short: string }[]; selection: AgentGrouping; onChoose: (g: AgentGrouping) => void }) {
+  const menu = useMenu();
+  const current = groupings.find((g) => g.key === selection);
+  if (groupings.length < 2 || !current) return null;
+  const items: MenuItem[] = groupings.map((g) => ({ key: g.key, label: g.label, radio: true, checked: g.key === selection, onSelect: () => onChoose(g.key) }));
   return (
-    <div role="radiogroup" aria-label={t("sidebar.grouping_header")} className="mt-1.5 mx-1 flex gap-0.5 rounded-full bg-inset p-0.5 shadow-hairline">
-      {groupings.map((g) => {
-        const on = g.key === selection;
-        return (
-          <button
-            key={g.key}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            aria-label={g.label}
-            title={g.label}
-            onClick={() => onChoose(g.key)}
-            className={cx(
-              "touch-hit relative z-10 flex h-6 min-w-0 flex-auto items-center justify-center whitespace-nowrap rounded-full px-1.5 text-[11.5px] transition-[background-color,color,box-shadow] duration-150",
-              on ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink",
-            )}
-          >
-            <span className="truncate">{g.short}</span>
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu.anchor)}
+        aria-label={`${t("sidebar.grouping_header")}: ${current.label}`}
+        title={t("sidebar.grouping_header")}
+        onClick={menu.open}
+        className={cx("touch-hit relative z-10 flex h-5 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-ink-2 hover:bg-hover hover:text-ink", menu.anchor ? "bg-hover" : "bg-field")}
+      >
+        {current.label}
+        <Icon name="chevron" size={10} stroke={2.4} className="shrink-0" />
+      </button>
+      {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={180} header={t("sidebar.grouping_header")} items={items} />}
+    </>
   );
 });
 
@@ -1752,7 +1760,8 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { sel
   const showBotmuxChip = counts.feishu > 0 || shown === false;
   if (keys.length < 2 && !showBotmuxChip) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap gap-0.5 px-1">
+    // one line that scrolls sideways, as the phone's chips do, never a second row under the title
+    <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1">
       {keys.length > 1 && <div role="radiogroup" aria-label={t("sidebar.quick_filters")} className="contents">
       {keys.map((k) => {
         const f = AGENT_FILTERS.find((x) => x.key === k)!;
