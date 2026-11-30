@@ -3,25 +3,17 @@
 // space's idle rows behind "N more idle", the quiet spaces under Idle spaces, and either opened for this visit only.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { seedAgentsDisplay } from "../lib/agents-display";
-const v2TreeLoaded = vi.hoisted(() => vi.fn());
-vi.mock("../features/todos/board-sidebar-tree", async (load) => {
-  v2TreeLoaded();
-  return load();
-});
 // jsdom has no matchMedia (the sidebar's modules read it when they load) and no ResizeObserver (its highlight)
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { t } from "../i18n";
-import { filterAgentList, resetAgentListFilters } from "../lib/agent-list-filters";
-import { connect, getState, patchAssistant, refresh, reset, upsertSession } from "../lib/store";
-import type { Todo } from "../lib/todos";
+import { resetAgentListFilters } from "../lib/agent-list-filters";
+import { refresh, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
-import { Icon, type IconName } from "../ui/icons";
 import { Sidebar } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,30 +42,12 @@ class FakeSocket {
 }
 
 const mac: Machine = { id: "mac", name: "工作电脑", online: true };
-const agent: Session = { machine_id: "mac", session_id: "s1", title: "改发布脚本", cwd: "/code/weather", status: "working", state: "working" };
-const todo: Todo = { id: "td1", title: "天气 App 发 1.3 版", created_at: "2026-11-05T00:00:00Z", updated_at: "2026-11-05T00:00:00Z", agents: [{ machine_id: "mac", session_id: "s1", linked_at: "2026-11-05T00:00:00Z" }] };
-
-const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
-/** fetch for a hub with `mac` and its one agent; GET /todos answers with `todos`. */
-const hub = (todos: () => Promise<Response>) =>
-  vi.fn((url: string) => {
-    if (new URL(url, "http://hub").pathname.endsWith("/api/v1/todos")) return todos();
-    if (url.endsWith("/api/v1/sessions")) return json({ sessions: [agent] });
-    if (url.endsWith("/api/v1/machines")) return json({ machines: [mac] });
-    return json({});
-  });
-
 let host: HTMLDivElement;
 let root: Root;
 const flush = async () => {
   await act(async () => { await vi.dynamicImportSettled(); });
   for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
 };
-const grouping = () => host.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Agent 分组"]')!;
-const segments = () => [...grouping().querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-const checked = () => segments().find((b) => b.getAttribute("aria-checked") === "true")?.getAttribute("aria-label");
-// the Agents block's body: the segments, the quick filter and the groups (the personal agents' Loading... is elsewhere)
-const agentsBlock = () => grouping().closest<HTMLElement>("[data-sidebar-agents]")!;
 const render = async () => {
   act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
   await flush();
