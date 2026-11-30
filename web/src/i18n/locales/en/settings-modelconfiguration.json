@@ -126,5 +126,15 @@
   "jump_agent": "Open {agent} settings",
   "jump_providers": "Open Model providers",
   "local_config_warning_title": "Local configuration notice",
-  "follow_default_resolved": "Use default ({detail})"
+  "follow_default_resolved": "Use default ({detail})",
+  "overview_title": "Running right now",
+  "overview_main_chat": "Main chat",
+  "overview_scheduled": "Scheduled tasks",
+  "overview_new_agent": "New agent",
+  "overview_background": "Background",
+  "overview_presets": "Agent presets",
+  "follow_scheme": "Follow scheme",
+  "pinned_badge": "Pinned",
+  "pinned_reset_done": "{name} now follows defaults",
+  "advanced_section": "Advanced"
 }

@@ -473,4 +473,13 @@
     <string name="settings_src_model_origin">参照元</string>
     <string name="settings_src_model_open_origin">設定を開く</string>
     <string name="settings_src_model_follow_default_value">デフォルトに従う（%1$s）</string>
+    <string name="settings_src_model_overview_title">現在の適用状況</string>
+    <string name="settings_src_model_overview_main_chat">メインチャット</string>
+    <string name="settings_src_model_overview_scheduled">定期タスク</string>
+    <string name="settings_src_model_overview_new_agent">新規 Agent</string>
+    <string name="settings_src_model_overview_background">バックグラウンド</string>
+    <string name="settings_src_model_overview_presets">Agent プリセット</string>
+    <string name="settings_src_model_follow_scheme">スキームに従う</string>
+    <string name="settings_src_model_pinned_badge">個別固定</string>
+    <string name="settings_src_model_pinned_reset_done">「%1$s」を既定追従に戻しました</string>
 </resources>

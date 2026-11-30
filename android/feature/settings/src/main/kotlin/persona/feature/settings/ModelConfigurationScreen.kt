@@ -72,10 +72,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     var query by remember { mutableStateOf("") }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var selectedProfileId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
-    var editingProfile by rememberSaveable(owner) { mutableStateOf(false) }
-    var confirmingApply by rememberSaveable(owner) { mutableStateOf(false) }
-    var editRevision by rememberSaveable(owner) { mutableLongStateOf(0L) }
-    var editSyncKey by rememberSaveable(owner) { mutableIntStateOf(0) }
+    var creatingProfile by rememberSaveable(owner) { mutableStateOf(false) }
     // "New model provider" opens over this page (`debug.newProvider` opens it for captures).
     var adding by remember { mutableStateOf<String?>(if (providers != null) NewProviderPreview.take() else null) }
     var executionSubpage by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -112,180 +109,23 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
         return
     }
     val profilesView = profilesState.view
-    val selectedProfile = selectedProfileId?.let { id -> profilesView?.profiles?.firstOrNull { it.id == id } }
     val activeProfile = profilesView?.active?.takeIf(String::isNotBlank)?.let { activeId ->
         profilesView.profiles.firstOrNull { it.id == activeId }
     }
-    if (selectedProfile != null) {
-        if (editingProfile) {
-            ModelProfileEditorPage(
-                profile = selectedProfile,
-                revision = editRevision,
-                syncKey = editSyncKey,
-                catalog = state.catalog,
-                busyAction = profilesState.busyAction,
-                error = profilesState.actionError ?: profilesState.error,
-                conflict = profilesState.conflict,
-                onSave = { input ->
-                    val _ = scope.launch {
-                        if (profilesModel.save(selectedProfile.id, input)) {
-                            editRevision = profilesModel.state.value.view?.revision ?: editRevision
-                            editSyncKey++
-                            editingProfile = false
-                            feedback?.notice(res.getString(R.string.settings_model_profiles_saved))
-                            model.load()
-                        }
-                    }
-                },
-                onCapture = {
-                    val _ = scope.launch {
-                        if (profilesModel.capture(selectedProfile, revision = editRevision)) {
-                            editRevision = profilesModel.state.value.view?.revision ?: editRevision
-                            editSyncKey++
-                            feedback?.notice(res.getString(R.string.settings_model_profiles_captured))
-                            model.load()
-                        }
-                    }
-                },
-                onReload = {
-                    val _ = scope.launch {
-                        profilesModel.clearErrors()
-                        val fresh = profilesModel.load()
-                        if (fresh != null) {
-                            editRevision = fresh.revision
-                            editSyncKey++
-                        }
-                    }
-                },
-                onBack = {
-                    if (!profilesState.busy) {
-                        editingProfile = false
-                        profilesModel.clearErrors()
-                    }
-                },
-                models = scopedModels,
-                providersApi = scopedProviders,
-            )
-        } else if (confirmingApply) {
-            ModelProfileApplyConfirmPage(
-                profile = selectedProfile,
-                activeProfile = activeProfile,
-                catalog = state.catalog,
-                busyAction = profilesState.busyAction,
-                error = profilesState.actionError ?: profilesState.error,
-                conflict = profilesState.conflict,
-                onCaptureActiveAndApply = {
-                    val activeTarget = activeProfile
-                    if (activeTarget != null) {
-                        val _ = scope.launch {
-                            when (profilesModel.captureActiveAndApply(activeTarget, selectedProfile)) {
-                                CaptureAndApplyResult.Applied -> {
-                                    confirmingApply = false
-                                    selectedProfileId = null
-                                    editingProfile = false
-                                    feedback?.notice(
-                                        res.getString(
-                                            R.string.settings_model_profiles_captured_and_applied,
-                                            activeTarget.displayName,
-                                            selectedProfile.displayName,
-                                        ),
-                                    )
-                                    model.load()
-                                }
-                                CaptureAndApplyResult.ApplyFailedAfterCapture -> model.load()
-                                CaptureAndApplyResult.CaptureFailed -> Unit
-                            }
-                        }
-                    }
-                },
-                onApplyDirect = {
-                    val _ = scope.launch {
-                        if (profilesModel.apply(selectedProfile.id)) {
-                            confirmingApply = false
-                            selectedProfileId = null
-                            editingProfile = false
-                            feedback?.notice(res.getString(R.string.settings_model_profiles_applied, selectedProfile.displayName))
-                            model.load()
-                        }
-                    }
-                },
-                onCaptureCurrent = {
-                    val _ = scope.launch {
-                        if (profilesModel.capture(selectedProfile)) {
-                            confirmingApply = false
-                            feedback?.notice(res.getString(R.string.settings_model_profiles_captured))
-                            model.load()
-                        }
-                    }
-                },
-                onReload = {
-                    val _ = scope.launch {
-                        profilesModel.clearErrors()
-                        val _ = profilesModel.load()
-                    }
-                },
-                onCancel = {
-                    if (!profilesState.busy) {
-                        confirmingApply = false
-                        profilesModel.clearErrors()
-                    }
-                },
-            )
-        } else {
-            ModelProfileDetailPage(
-                profile = selectedProfile,
-                catalog = state.catalog,
-                busyAction = profilesState.busyAction,
-                error = profilesState.actionError ?: profilesState.error,
-                conflict = profilesState.conflict,
-                onBack = {
-                    if (!profilesState.busy) {
-                        selectedProfileId = null
-                        editingProfile = false
-                        confirmingApply = false
-                        profilesModel.clearErrors()
-                    }
-                },
-                onEdit = {
-                    profilesModel.clearErrors()
-                    confirmingApply = false
-                    editRevision = profilesState.view?.revision ?: 0L
-                    editSyncKey++
-                    editingProfile = true
-                },
-                onApply = {
-                    val drift = profileApplyDrift(selectedProfile, activeProfile)
-                    if (drift.hasDrift) {
-                        profilesModel.clearErrors()
-                        confirmingApply = true
-                    } else {
-                        val _ = scope.launch {
-                            if (profilesModel.apply(selectedProfile.id)) {
-                                selectedProfileId = null
-                                editingProfile = false
-                                confirmingApply = false
-                                feedback?.notice(res.getString(R.string.settings_model_profiles_applied, selectedProfile.displayName))
-                                model.load()
-                            }
-                        }
-                    }
-                },
-                onCapture = {
-                    val _ = scope.launch {
-                        if (profilesModel.capture(selectedProfile)) {
-                            feedback?.notice(res.getString(R.string.settings_model_profiles_captured))
-                            model.load()
-                        }
-                    }
-                },
-                onReload = {
-                    val _ = scope.launch {
-                        profilesModel.clearErrors()
-                        val _ = profilesModel.load()
-                    }
-                },
-            )
-        }
+    if (creatingProfile || (selectedProfileId != null && profilesView?.profiles?.any { it.id == selectedProfileId } == true)) {
+        ModelProfileFlowHost(
+            profilesModel = profilesModel,
+            catalogModel = model,
+            profilesState = profilesState,
+            catalog = state.catalog,
+            scopedModels = scopedModels,
+            scopedProviders = scopedProviders,
+            owner = owner,
+            creatingProfile = creatingProfile,
+            onCloseCreate = { creatingProfile = false },
+            selectedProfileId = selectedProfileId,
+            onClearSelected = { selectedProfileId = null },
+        )
         return
     }
     val catalog = state.catalog
@@ -313,8 +153,6 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
             onSelect = { profile ->
                 profilesModel.clearErrors()
                 selectedProfileId = profile.id
-                editingProfile = false
-                confirmingApply = false
             },
             onRollback = {
                 scope.launch {
@@ -325,7 +163,34 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
                 }
             },
             onRetry = { scope.launch { profilesModel.load() } },
+            onCreate = {
+                profilesModel.clearErrors()
+                creatingProfile = true
+            },
+            onDeactivate = {
+                scope.launch {
+                    if (profilesModel.deactivate()) {
+                        feedback?.notice(res.getString(R.string.settings_model_profiles_deactivated))
+                        model.load()
+                    }
+                }
+            },
         )
+        if (catalog != null && query.isBlank()) {
+            effectiveOverviewSection(
+                res = res,
+                catalog = catalog,
+                activeProfile = activeProfile,
+                resettingPurposeId = state.resettingPurposeId,
+                onResetOverride = { purpose ->
+                    scope.launch {
+                        if (model.resetOverride(purpose)) {
+                            feedback?.notice(res.getString(R.string.settings_src_model_pinned_reset_done, purpose.displayName))
+                        }
+                    }
+                },
+            )
+        }
         when {
             state.unsupported -> item("unsupported") {
                 JNotice(stringResource(R.string.settings_src_model_unsupported), Modifier.padding(top = Tokens.Space.m), status = Status.NeedsYou)

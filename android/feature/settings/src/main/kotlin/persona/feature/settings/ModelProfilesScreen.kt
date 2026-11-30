@@ -30,6 +30,8 @@ internal fun LazyListScope.modelProfilesSection(
     onSelect: (ModelProfile) -> Unit,
     onRollback: () -> Unit,
     onRetry: () -> Unit,
+    onCreate: (() -> Unit)? = null,
+    onDeactivate: (() -> Unit)? = null,
 ) {
     val view = state.view
     if (view == null) {
@@ -52,12 +54,14 @@ internal fun LazyListScope.modelProfilesSection(
         listOfNotNull(profile.name, profile.id, profile.description).any { it.contains(q, ignoreCase = true) }
     }
     val showRollback = q.isEmpty() && view.rollback != null
-    if (profiles.isEmpty() && !showRollback) return
+    val showDeactivate = q.isEmpty() && !view.active.isNullOrBlank() && onDeactivate != null
+    val showCreate = q.isEmpty() && view.profiles.size < ModelProfileRules.MAX_PROFILES && onCreate != null
+    if (profiles.isEmpty() && !showRollback && !showDeactivate && !showCreate) return
 
     item("model-profiles-header") {
         JSectionHeader(stringResource(R.string.settings_model_profiles_title), count = profiles.size)
     }
-    val totalRows = profiles.size + if (showRollback) 1 else 0
+    val totalRows = profiles.size + (if (showRollback) 1 else 0) + (if (showDeactivate) 1 else 0) + (if (showCreate) 1 else 0)
     itemsIndexed(profiles, key = { _, profile -> "model-profile-${profile.id}" }) { index, profile ->
         val subtitle = listOfNotNull(
             profile.description?.takeIf(String::isNotBlank),
@@ -103,6 +107,37 @@ internal fun LazyListScope.modelProfilesSection(
             }
         }
     }
+    if (showDeactivate) {
+        val rowIndex = profiles.size + (if (showRollback) 1 else 0)
+        item("model-profiles-deactivate") {
+            JGroupItem(GroupPosition.of(rowIndex, totalRows)) {
+                JRow(
+                    title = stringResource(R.string.settings_model_profiles_deactivate),
+                    leadingIcon = PersonaIcons.stopLoop,
+                    chevron = false,
+                    modifier = Modifier.testTag("model-profile-deactivate"),
+                    enabled = !state.busy,
+                    onClick = onDeactivate,
+                    trailing = if (state.busyAction == ModelProfileBusyAction.Deactivate) ({ JSpinner() }) else null,
+                )
+            }
+        }
+    }
+    if (showCreate) {
+        val rowIndex = profiles.size + (if (showRollback) 1 else 0) + (if (showDeactivate) 1 else 0)
+        item("model-profiles-new") {
+            JGroupItem(GroupPosition.of(rowIndex, totalRows)) {
+                JRow(
+                    title = stringResource(R.string.settings_model_profiles_new),
+                    leadingIcon = PersonaIcons.add,
+                    chevron = false,
+                    modifier = Modifier.testTag("model-profile-new-button"),
+                    enabled = !state.busy,
+                    onClick = onCreate,
+                )
+            }
+        }
+    }
     if (q.isEmpty()) {
         item("model-profiles-footer") {
             val footer = if (view.active.isNullOrBlank()) {
@@ -121,7 +156,7 @@ internal fun LazyListScope.modelProfilesSection(
 }
 
 @Composable
-private fun ProfileActionErrorBanner(
+internal fun ProfileActionErrorBanner(
     error: ResText,
     conflict: Boolean,
     reloadLabel: String,
@@ -157,9 +192,12 @@ internal fun ModelProfileDetailPage(
     onApply: () -> Unit,
     onCapture: () -> Unit,
     onReload: () -> Unit,
+    onDeactivate: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val res = LocalResources.current
     val busy = busyAction != null
+    var confirmingDelete by remember { mutableStateOf(false) }
     val providers = catalog?.providers.orEmpty()
     val catalogPurposes = catalog?.purposes.orEmpty()
     val tiers = remember(profile.tiers) { profile.tiers.entries.sortedBy { it.key } }
@@ -213,6 +251,35 @@ internal fun ModelProfileDetailPage(
                         loading = busyAction == ModelProfileBusyAction.Apply,
                         enabled = !busy,
                     )
+                }
+                if ((profile.active && onDeactivate != null) || onDelete != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    ) {
+                        if (profile.active && onDeactivate != null) {
+                            JButton(
+                                text = stringResource(R.string.settings_model_profiles_deactivate),
+                                onClick = onDeactivate,
+                                modifier = Modifier.weight(1f).testTag("model-profile-detail-deactivate"),
+                                kind = JButtonKind.Secondary,
+                                size = JButtonSize.Medium,
+                                loading = busyAction == ModelProfileBusyAction.Deactivate,
+                                enabled = !busy,
+                            )
+                        }
+                        if (onDelete != null) {
+                            JButton(
+                                text = stringResource(R.string.settings_model_profiles_delete),
+                                onClick = { confirmingDelete = true },
+                                modifier = Modifier.weight(1f).testTag("model-profile-detail-delete"),
+                                kind = JButtonKind.Destructive,
+                                size = JButtonSize.Medium,
+                                loading = busyAction == ModelProfileBusyAction.Delete,
+                                enabled = !busy,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -388,6 +455,17 @@ internal fun ModelProfileDetailPage(
             }
         }
     }
+    if (confirmingDelete && onDelete != null) {
+        DeleteProfileConfirmDialog(
+            profile = profile,
+            busy = busyAction == ModelProfileBusyAction.Delete,
+            onConfirm = {
+                confirmingDelete = false
+                onDelete()
+            },
+            onDismiss = { if (!busy) confirmingDelete = false },
+        )
+    }
 }
 
 /** Pre-apply confirmation page listing drifted fields and offering capture-active-first before switching. */
@@ -409,6 +487,7 @@ internal fun ModelProfileApplyConfirmPage(
     val busy = busyAction != null
     val providers = catalog?.providers.orEmpty()
     val catalogPurposes = catalog?.purposes.orEmpty()
+    val pinnedOverrides = remember(catalogPurposes) { pinnedChildOverrides(catalogPurposes) }
     val drift = remember(profile, activeProfile) { profileApplyDrift(profile, activeProfile) }
     val describedTargetChanges = remember(drift.targetChanges, profile, catalogPurposes, providers, res) {
         drift.targetChanges.map { describeProfileChange(res, it, profile, catalogPurposes, providers) }
@@ -591,6 +670,23 @@ internal fun ModelProfileApplyConfirmPage(
                 }
             }
         }
+        if (pinnedOverrides.isNotEmpty()) {
+            item("confirm-pinned-overrides") {
+                JCard(
+                    modifier = Modifier.padding(top = Tokens.Space.m).testTag("model-profile-apply-pinned-notice"),
+                    status = Status.NeedsYou,
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_model_profiles_apply_pinned_notice,
+                            pinnedOverrides.joinToString(" · ") { it.displayName },
+                        ),
+                        style = PersonaTheme.type.callout,
+                        color = PersonaTheme.palette.ink2,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -698,6 +794,7 @@ internal fun ModelProfileEditorPage(
     onBack: () -> Unit,
     models: ModelConfiguration? = null,
     providersApi: ProviderSetup? = null,
+    onSaveAndApply: ((ModelProfileSaveInput) -> Unit)? = null,
 ) {
     val res = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -760,41 +857,20 @@ internal fun ModelProfileEditorPage(
         onBack = onBack,
         largeTitle = false,
         bottomBar = {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = pagePadding, vertical = Tokens.Space.s)
-                    .testTag("model-profile-editor-save-bar"),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-            ) {
-                if (problems.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(max = Tokens.Size.box120)
-                            .verticalScroll(rememberScrollState())
-                            .testTag("model-profile-editor-problems"),
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
-                    ) {
-                        problems.forEach { problem ->
-                            JInlineStatus(problem.text(), tone = InlineTone.Failed)
-                        }
-                    }
-                }
-                error?.let { err ->
-                    ProfileActionErrorBanner(
-                        error = err,
-                        conflict = conflict,
-                        reloadLabel = stringResource(R.string.settings_model_profiles_reload_discard),
-                        busy = busy,
-                        onReload = onReload,
-                        errorTag = "model-profile-save-error",
-                    )
-                }
-                JButton(
-                    text = stringResource(R.string.settings_src_save),
-                    onClick = { if (canSave) onSave(draftToProfileInput(draft, revision)) },
-                    modifier = Modifier.fillMaxWidth().testTag("model-profile-save-button"),
-                    loading = busyAction == ModelProfileBusyAction.Save,
-                    enabled = canSave,
-                )
-            }
+            ModelProfileEditorSaveBar(
+                active = profile.active,
+                problems = problems,
+                error = error,
+                conflict = conflict,
+                busy = busy,
+                busyAction = busyAction,
+                canSave = canSave,
+                onReload = onReload,
+                onSave = { if (canSave) onSave(draftToProfileInput(draft, revision)) },
+                onSaveAndApply = onSaveAndApply?.let { cb ->
+                    { if (canSave) cb(draftToProfileInput(draft, revision)) }
+                },
+            )
         },
     ) {
         item("editor-note") {

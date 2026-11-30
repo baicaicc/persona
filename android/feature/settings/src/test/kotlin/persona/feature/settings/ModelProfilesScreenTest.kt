@@ -811,4 +811,175 @@ class ModelProfilesScreenTest {
         rule.onAllNodesWithText(rule.activity.getString(R.string.settings_model_profiles_effort_low)).assertCountEquals(0)
         rule.onAllNodesWithText(rule.activity.getString(R.string.settings_model_profiles_effort_max)).assertCountEquals(0)
     }
+
+    @Test fun overviewCreateDeactivateDeleteSaveAndApplyAndPinnedResetWorkEndToEnd() {
+        var revision = 2L
+        var activeId: String? = "performance"
+        val ops = mutableListOf<String>()
+        val pinnedChild = ModelPurpose(
+            id = "lark.agent",
+            name = "Lark /agent",
+            group = "Agents",
+            parent = "agent.new",
+            override = ModelBinding(model = "custom-model"),
+            effective = ModelBinding(provider = "launcher.claude", model = "custom-model", effort = "high"),
+            revision = 4L,
+            fields = listOf("provider", "model", "effort", "runtime"),
+            effectiveResolved = ResolvedBinding(
+                provider = "launcher.claude",
+                providerName = "Claude Code",
+                model = "custom-model",
+                effort = "high",
+                originLabel = "Pinned override",
+            ),
+        )
+        val mainPurpose = ModelPurpose(
+            id = "assistant",
+            name = "Main chat",
+            group = "Everyday uses",
+            override = ModelBinding(provider = "launcher.claude", model = "opus", effort = "high"),
+            effective = ModelBinding(provider = "launcher.claude", model = "opus", effort = "high"),
+            fields = listOf("provider", "model", "effort"),
+        )
+        val schedulePurpose = ModelPurpose(
+            id = "schedule",
+            name = "Scheduled tasks",
+            group = "Everyday uses",
+            parent = "assistant",
+            override = ModelBinding(model = "sonnet"),
+            effective = ModelBinding(provider = "launcher.claude", model = "sonnet"),
+            fields = listOf("provider", "model", "effort"),
+        )
+        var currentPurposes = listOf(
+            mainPurpose,
+            schedulePurpose,
+            ModelPurpose("agent.new", "New agent", "Agents", effective = ModelBinding(provider = "launcher.claude", model = "sonnet")),
+            ModelPurpose("kb", "Background", "Everyday uses", kind = "api", effective = ModelBinding(provider = "api.fast", model = "mini")),
+            pinnedChild,
+        )
+        var profileList = listOf(
+            ModelProfile(
+                id = "performance",
+                name = "Performance",
+                active = true,
+                purposes = mapOf("assistant" to ModelBinding(provider = "launcher.claude", model = "opus")),
+                tiers = mapOf("strong" to ModelProfileTier(launcher = "claude", model = "opus")),
+            ),
+            ModelProfile(
+                id = "economy",
+                name = "Economy",
+                active = false,
+                changes = listOf("assistant"),
+                purposes = mapOf("assistant" to ModelBinding(provider = "launcher.claude", model = "sonnet")),
+                tiers = mapOf("standard" to ModelProfileTier(launcher = "claude", model = "sonnet")),
+            ),
+        )
+
+        val api = object : ModelConfiguration {
+            override suspend fun catalog() = ModelCatalog(currentPurposes, providers)
+            override suspend fun purpose(id: String) = ModelPurposeDetail(currentPurposes.first { it.id == id }, providers)
+            override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft): ModelPurposeSave {
+                ops += "reset:${purpose.id}:${draft.clearsRuntime}"
+                currentPurposes = currentPurposes.map {
+                    if (it.id == purpose.id) it.copy(override = ModelBinding(), effective = mainPurpose.effective) else it
+                }
+                return ModelPurposeSave.Saved(ModelPurposeDetail(currentPurposes.first { it.id == purpose.id }, providers))
+            }
+            override suspend fun providerModels(provider: String, refresh: Boolean, machine: String?): ProviderModels? = null
+            override suspend fun profiles() = ModelProfilesView(revision = revision, active = activeId, profiles = profileList)
+            override suspend fun applyProfile(id: String): ModelProfilesView {
+                ops += "apply:$id"
+                revision++
+                activeId = id
+                profileList = profileList.map { it.copy(active = it.id == id) }
+                return ModelProfilesView(revision = revision, active = activeId, profiles = profileList)
+            }
+            override suspend fun saveProfile(id: String, input: ModelProfileSaveInput): ModelProfileSave {
+                ops += "save:$id:${input.capture}:${input.name}"
+                revision++
+                val existing = profileList.firstOrNull { it.id == id }
+                val updated = existing?.copy(name = input.name, description = input.description)
+                    ?: ModelProfile(id = id, name = input.name, description = input.description, active = false)
+                profileList = profileList.filterNot { it.id == id } + updated
+                return ModelProfileSave.Saved(ModelProfilesView(revision = revision, active = activeId, profiles = profileList))
+            }
+            override suspend fun deactivateProfile(): ModelProfilesView {
+                ops += "deactivate"
+                revision++
+                activeId = null
+                profileList = profileList.map { it.copy(active = false) }
+                return ModelProfilesView(revision = revision, active = activeId, profiles = profileList)
+            }
+            override suspend fun deleteProfile(id: String, revision: Long?): ModelProfileSave {
+                ops += "delete:$id"
+                val nextRev = (revision ?: 0L) + 1L
+                profileList = profileList.filterNot { it.id == id }
+                if (activeId == id) activeId = null
+                return ModelProfileSave.Saved(ModelProfilesView(revision = nextRev, active = activeId, profiles = profileList))
+            }
+        }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides null) {
+                PersonaTheme(darkTheme = false, reduceMotion = true) {
+                    ModelConfigurationPage(api, onBack = {}, onPurpose = { _, _ -> })
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. 5-slot Effective Overview + one-tap Follow scheme reset on pinned scheduled slot
+        rule.onNodeWithTag("model-effective-overview").assertIsDisplayed()
+        rule.onNodeWithTag("overview-slot-main_chat").assertIsDisplayed()
+        rule.onNodeWithTag("overview-slot-scheduled").assertIsDisplayed()
+        rule.onNodeWithTag("overview-slot-new_agent").assertIsDisplayed()
+        rule.onNodeWithTag("overview-slot-background").assertIsDisplayed()
+        rule.onNodeWithTag("overview-slot-presets").assertIsDisplayed()
+        rule.onNodeWithTag("overview-reset-schedule").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertTrue("reset:schedule:false" in ops)
+
+        // 2. Apply confirm warns about remaining pinned override (lark.agent)
+        rule.onNodeWithTag("model-profile-row-economy").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("model-profile-apply-button").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("model-profile-apply-pinned-notice").assertIsDisplayed()
+        rule.onNodeWithText("Lark /agent", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("model-profile-confirm-cancel").performClick()
+        rule.waitForIdle()
+
+        // 3. Delete inactive scheme with confirmation
+        rule.onNodeWithTag("model-profile-detail-delete").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(rule.activity.getString(R.string.settings_model_profiles_delete_confirm)).performClick()
+        rule.waitForIdle()
+        assertTrue("delete:economy" in ops)
+
+        // 4. Create new scheme via CreateModelProfilePage
+        rule.onNodeWithTag("model-profile-new-button").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("create-profile-name-field"))).performTextInput("Work Fast")
+        rule.waitForIdle()
+        rule.onNodeWithTag("create-profile-submit-button").performClick()
+        rule.waitForIdle()
+        assertTrue("save:work-fast:true:Work Fast" in ops)
+
+        // 5. Save & Apply on active scheme
+        rule.onNodeWithTag("model-profile-row-performance").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("model-profile-edit-button").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction() and hasText("Performance")).performTextReplacement("Performance v2")
+        rule.waitForIdle()
+        rule.onNodeWithTag("model-profile-save-and-apply-button").performClick()
+        rule.waitForIdle()
+        assertTrue("save:performance:false:Performance v2" in ops)
+        assertTrue("apply:performance" in ops)
+
+        // 6. Deactivate active scheme
+        rule.onNodeWithTag("model-profile-deactivate").performClick()
+        rule.waitForIdle()
+        assertTrue("deactivate" in ops)
+    }
 }

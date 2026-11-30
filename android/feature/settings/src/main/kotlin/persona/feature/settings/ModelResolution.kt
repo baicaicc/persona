@@ -3,6 +3,7 @@ package persona.feature.settings
 import android.content.res.Resources
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.LocalCLIDefault
+import persona.core.contracts.api.ModelProvider
 import persona.core.contracts.api.ModelPurpose
 import persona.core.contracts.api.ProviderModels
 import persona.core.contracts.api.ResolvedBinding
@@ -122,4 +123,81 @@ internal fun followDefaultEffortLabel(
 ): String {
     val formatted = resolvedEffortDisplay(res, resolvedDefault) ?: return res.getString(baseResId)
     return res.getString(formattedResId, formatted)
+}
+
+internal fun hasChildOverride(purpose: ModelPurpose): Boolean {
+    if (purpose.parent.isNullOrBlank()) return false
+    if (purpose.fields != null && purpose.fields.orEmpty().isEmpty()) return false
+    val o = purpose.override
+    return listOf(o.provider, o.model, o.effort, o.permissionMode).any { !it.isNullOrBlank() }
+}
+
+internal fun pinnedChildOverrides(purposes: List<ModelPurpose>): List<ModelPurpose> =
+    purposes.filter(::hasChildOverride)
+
+internal enum class EffectiveOverviewSlot {
+    MainChat,
+    Scheduled,
+    NewAgent,
+    Background,
+}
+
+internal data class EffectiveOverviewEntry(
+    val slot: EffectiveOverviewSlot,
+    val purpose: ModelPurpose?,
+    val resolvedText: String,
+    val originLabel: String?,
+    val pinned: Boolean,
+)
+
+internal fun effectiveOverviewSummary(
+    res: Resources,
+    purpose: ModelPurpose?,
+    providers: List<ModelProvider>,
+): String {
+    if (purpose == null) return ""
+    val er = purpose.effectiveResolved
+    val resolvedProvider = er?.providerName?.takeIf(String::isNotBlank)
+        ?: (er?.provider ?: purpose.effective.provider)?.takeIf(String::isNotBlank)?.let { id ->
+            providers.firstOrNull { it.id == id }?.displayName ?: id
+        }
+    val resolvedModel = resolvedModelDisplay(er) ?: purpose.effective.model?.takeIf(String::isNotBlank)
+    val resolvedEffort = (er?.effort?.takeIf(String::isNotBlank) ?: purpose.effective.effort?.takeIf(String::isNotBlank))
+        ?.let { effortDisplayLabel(res, it) }
+    val detail = listOfNotNull(resolvedProvider, resolvedModel, resolvedEffort).joinToString(" · ")
+    if (detail.isNotEmpty()) return detail
+    return if (purpose.effective.provider.isNullOrBlank()) {
+        res.getString(R.string.settings_src_state_not_configured)
+    } else {
+        res.getString(R.string.settings_src_default)
+    }
+}
+
+internal fun effectiveOverviewItems(
+    res: Resources,
+    purposes: List<ModelPurpose>,
+    providers: List<ModelProvider>,
+): List<EffectiveOverviewEntry> {
+    val byId = purposes.associateBy { it.id }
+    val assistant = byId["assistant"]
+    val mainChat = byId["assistant.main"] ?: assistant
+    val scheduled = byId["schedule"] ?: assistant
+    val newAgent = byId["agent.new"]
+    val background = byId["kb"] ?: byId["inbox.triage"]
+
+    fun entry(slot: EffectiveOverviewSlot, purpose: ModelPurpose?): EffectiveOverviewEntry =
+        EffectiveOverviewEntry(
+            slot = slot,
+            purpose = purpose,
+            resolvedText = effectiveOverviewSummary(res, purpose, providers),
+            originLabel = purpose?.effectiveResolved?.originLabel?.takeIf(String::isNotBlank),
+            pinned = purpose?.let(::hasChildOverride) == true,
+        )
+
+    return listOf(
+        entry(EffectiveOverviewSlot.MainChat, mainChat),
+        entry(EffectiveOverviewSlot.Scheduled, scheduled),
+        entry(EffectiveOverviewSlot.NewAgent, newAgent),
+        entry(EffectiveOverviewSlot.Background, background),
+    )
 }

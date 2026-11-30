@@ -376,3 +376,58 @@ export function providersFor(p: ModelPurpose, providers: ModelProvider[]): Model
   );
   return candidates.filter((provider) => !provider.hidden || provider.id === p.override?.provider || provider.id === p.effective?.provider);
 }
+
+export function hasChildOverride(p: ModelPurpose): boolean {
+  return Boolean(p.parent) && (!Array.isArray(p.fields) || p.fields.length > 0) && overridden(p.override ?? {});
+}
+
+export function pinnedChildOverrides(purposes: ModelPurpose[]): ModelPurpose[] {
+  return purposes.filter(hasChildOverride);
+}
+
+export interface EffectiveOverviewEntry {
+  slot: "main_chat" | "scheduled" | "new_agent" | "background";
+  purpose?: ModelPurpose;
+  resolvedText: string;
+  originLabel?: string;
+  pinned: boolean;
+}
+
+export function effectiveOverviewItems(
+  purposes: ModelPurpose[],
+  providers: ModelProvider[],
+  effortLabel?: (effort: string) => string,
+): EffectiveOverviewEntry[] {
+  const byId = new Map(purposes.map((p) => [p.id, p]));
+  const assistant = byId.get("assistant");
+  const mainChat = byId.get("assistant.main") ?? assistant;
+  const scheduled = byId.get("schedule") ?? assistant;
+  const newAgent = byId.get("agent.new");
+  const background = byId.get("kb") ?? byId.get("inbox.triage");
+
+  const makeEntry = (
+    slot: EffectiveOverviewEntry["slot"],
+    purpose: ModelPurpose | undefined,
+  ): EffectiveOverviewEntry => ({
+    slot,
+    purpose,
+    resolvedText: purpose ? resolvedPurposeRowSummary(purpose, providers, effortLabel) : "",
+    originLabel: purpose?.effective_resolved?.origin_label || undefined,
+    pinned: purpose ? hasChildOverride(purpose) : false,
+  });
+
+  return [
+    makeEntry("main_chat", mainChat),
+    makeEntry("scheduled", scheduled),
+    makeEntry("new_agent", newAgent),
+    makeEntry("background", background),
+  ];
+}
+
+export function clearPurposeOverride(p: ModelPurpose, manager?: string): Promise<ModelPurposeBody> {
+  return saveModelPurpose(
+    p,
+    resetPatch(p, p.override?.runtime || p.effective?.runtime || "", p.override?.config_dir || p.effective?.config_dir),
+    manager,
+  );
+}

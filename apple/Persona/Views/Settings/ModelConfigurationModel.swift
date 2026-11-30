@@ -37,6 +37,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     private(set) var loaded = false
     private(set) var loading = false
     private(set) var saving = false
+    private(set) var resettingPurposeID: String? = nil
     private(set) var error: String?
     private(set) var conflict = false
     var draft = ModelBinding()
@@ -215,6 +216,84 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return Self.followsMainChat(p) ? String(localized: "Follow Main Chat") : String(localized: "Follow Agents")
     }
 
+    nonisolated static func hasChildOverride(_ p: ModelPurpose) -> Bool {
+        guard let parent = p.parent?.trimmingCharacters(in: .whitespacesAndNewlines), !parent.isEmpty,
+              p.fields == nil || p.hasWritableFields else { return false }
+        let o = p.override
+        return !(o.provider?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(o.model?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(o.effort?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            || !(o.permissionMode?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var pinnedChildOverrides: [ModelPurpose] {
+        purposes.filter(Self.hasChildOverride)
+    }
+
+    struct EffectiveOverviewEntry: Identifiable, Equatable, Sendable {
+        enum Slot: String, Sendable {
+            case mainChat = "main_chat"
+            case scheduled = "scheduled"
+            case newAgent = "new_agent"
+            case background = "background"
+
+            var title: String {
+                switch self {
+                case .mainChat: String(localized: "Main Chat")
+                case .scheduled: String(localized: "Scheduled Tasks [Model Overview]")
+                case .newAgent: String(localized: "New Agent [Model Overview]")
+                case .background: String(localized: "Background [Model Overview]")
+                }
+            }
+        }
+
+        var id: String { slot.rawValue }
+        var slot: Slot
+        var purpose: ModelPurpose?
+        var resolvedText: String
+        var originLabel: String?
+        var pinned: Bool
+    }
+
+    func effectiveOverviewSummary(_ p: ModelPurpose?) -> String {
+        guard let p else { return "" }
+        let er = p.effectiveResolved
+        let resolvedProvider = ModelProfilesLogic.trim(er?.providerName)
+            ?? (ModelProfilesLogic.trim(er?.provider) ?? ModelProfilesLogic.trim(p.effective.provider))
+                .map { ModelProfilesLogic.providerDisplayName($0, providers: providers) }
+        let resolvedModel = Self.resolvedModelDisplay(er) ?? ModelProfilesLogic.trim(p.effective.model)
+        let resolvedEffort = (ModelProfilesLogic.trim(er?.effort) ?? ModelProfilesLogic.trim(p.effective.effort))
+            .flatMap(Self.resolvedEffortDisplay)
+        let summary = [resolvedProvider, resolvedModel, resolvedEffort].compactMap { $0 }.joined(separator: " · ")
+        if !summary.isEmpty { return summary }
+        return p.effective.provider == nil ? String(localized: "Not set up") : String(localized: "Default [Prompt Composer 844b8c]")
+    }
+
+    var effectiveOverviewItems: [EffectiveOverviewEntry] {
+        let assistant = purposes.first { $0.id == "assistant" }
+        let mainChat = purposes.first { $0.id == "assistant.main" } ?? assistant
+        let scheduled = purposes.first { $0.id == "schedule" } ?? assistant
+        let newAgent = purposes.first { $0.id == "agent.new" }
+        let background = purposes.first { $0.id == "kb" } ?? purposes.first { $0.id == "inbox.triage" }
+
+        func make(_ slot: EffectiveOverviewEntry.Slot, _ p: ModelPurpose?) -> EffectiveOverviewEntry {
+            EffectiveOverviewEntry(
+                slot: slot,
+                purpose: p,
+                resolvedText: effectiveOverviewSummary(p),
+                originLabel: p?.effectiveResolved?.originLabel.flatMap { ModelProfilesLogic.trim($0) },
+                pinned: p.map(Self.hasChildOverride) ?? false
+            )
+        }
+
+        return [
+            make(.mainChat, mainChat),
+            make(.scheduled, scheduled),
+            make(.newAgent, newAgent),
+            make(.background, background),
+        ]
+    }
+
     /// Launchers translate effort to their runtime; direct API calls still require Responses.
     var allowsEffort: Bool {
         guard let purpose, purpose.supports("effort") else { return false }
@@ -254,7 +333,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         }
     }
 
-    static func resolvedModelDisplay(_ resolved: ResolvedBinding?) -> String? {
+    nonisolated static func resolvedModelDisplay(_ resolved: ResolvedBinding?) -> String? {
         guard let resolved else { return nil }
         let model = resolved.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let name = resolved.modelName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -265,7 +344,7 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return model.isEmpty ? nil : model
     }
 
-    static func resolvedEffortDisplay(_ effort: String?) -> String? {
+    nonisolated static func resolvedEffortDisplay(_ effort: String?) -> String? {
         guard let trimmed = effort?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         if trimmed == "off" { return String(localized: "Off") }
         return SessionModes.effortLabel(trimmed) ?? trimmed
@@ -370,6 +449,29 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     }
 
     func restoreInheritance() { draft = ModelBinding() }
+
+    func resetPurposeOverride(_ target: ModelPurpose) async -> Bool {
+        guard !loading && !saving && resettingPurposeID == nil else { return false }
+        resettingPurposeID = target.id
+        defer { resettingPurposeID = nil }
+        do {
+            guard let api = requestAPI ?? deps.api().map({ owner.client($0) }) else {
+                throw APIError(status: 0, message: String(localized: "Not connected to the hub yet"))
+            }
+            requestAPI = api
+            let fields = (target.fields ?? ["provider", "model"]).filter { $0 != "runtime" }
+            let patch = ModelConfigurationPatch(revision: target.revision, binding: ModelBinding(), fields: fields, candidates: nil)
+            _ = try await api.saveModelPurpose(target.id, patch: patch)
+            error = nil
+            conflict = false
+            await load()
+            await deps.updated()
+            return true
+        } catch {
+            self.error = Self.message(error, singlePurpose: true)
+            return false
+        }
+    }
 
     /// Returning from a model picker must not reload the server binding over the draft.
     func loadIfNeeded(purposeID: String) async {

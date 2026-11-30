@@ -56,11 +56,18 @@ internal fun purposeSubtitle(res: Resources, purpose: ModelPurpose, catalog: Mod
     val resolved = purpose.effectiveResolved
     val warning = resolved?.warning?.takeIf(String::isNotBlank)
     val origin = resolved?.originLabel?.takeIf(String::isNotBlank)
+    val pinnedBadge = res.getString(R.string.settings_src_model_pinned_badge).takeIf { hasChildOverride(purpose) }
+    val modeLabel = agentsOverrideMode(res, purpose)
+    val pinnedLine = when {
+        pinnedBadge != null && modeLabel != null -> "$pinnedBadge · $modeLabel"
+        pinnedBadge != null -> pinnedBadge
+        else -> modeLabel
+    }
     return listOfNotNull(
         purpose.about,
         summaryWords(res, purpose, catalog.providers).joinToString(res.getString(R.string.settings_src_model_summary_separator))
             .ifEmpty { res.getString(R.string.settings_src_state_not_configured) },
-        agentsOverrideMode(res, purpose),
+        pinnedLine,
         warning ?: purpose.status?.takeIf { it.isNotBlank() }
             ?: origin?.takeIf { !agentsOverride(purpose) }
             ?: purpose.inheritedFrom?.takeIf { it.isNotBlank() && !agentsOverride(purpose) }?.let { from ->
@@ -90,6 +97,7 @@ internal fun showsEffort(purpose: ModelPurpose, provider: ModelProvider?): Boole
 internal data class ModelCatalogState(
     val catalog: ModelCatalog? = null,
     val loading: Boolean = false,
+    val resettingPurposeId: String? = null,
     val error: ResText? = null,
     val unsupported: Boolean = false,
 )
@@ -132,6 +140,31 @@ internal class ModelCatalogModel(private val api: ModelConfiguration) {
         catch (_: ModelConfigurationUnsupported) { mutable.update { it.copy(unsupported = true, error = null) } }
         catch (error: Exception) { mutable.update { it.copy(error = ResText.of(R.string.settings_src_read_failed, failureReasonText(error))) } }
         finally { mutable.update { it.copy(loading = false) } }
+    }
+
+    suspend fun resetOverride(purpose: ModelPurpose): Boolean {
+        if (state.value.loading || state.value.resettingPurposeId != null) return false
+        mutable.update { it.copy(resettingPurposeId = purpose.id) }
+        return try {
+            when (api.save(purpose, ModelConfigurationDraft(clearsRuntime = false))) {
+                is ModelPurposeSave.Saved -> {
+                    val refreshed = withBackgroundSupervisor(api.catalog())
+                    mutable.update { it.copy(catalog = refreshed, error = null, unsupported = false) }
+                    true
+                }
+                ModelPurposeSave.Conflict -> {
+                    mutable.update { it.copy(error = ResText.of(R.string.settings_src_model_conflict)) }
+                    false
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = ResText.of(R.string.settings_src_not_saved, failureReasonText(error))) }
+            false
+        } finally {
+            mutable.update { it.copy(resettingPurposeId = null) }
+        }
     }
 }
 

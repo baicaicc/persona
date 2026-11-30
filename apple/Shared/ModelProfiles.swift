@@ -406,6 +406,20 @@ extension APIClient {
         try await post("/api/v1/model-profiles/rollback", as: ModelProfilesCatalog.self)
     }
 
+    func deactivateModelProfile() async throws -> ModelProfilesCatalog {
+        try await post("/api/v1/model-profiles/deactivate", as: ModelProfilesCatalog.self)
+    }
+
+    func deleteModelProfile(_ id: String, revision: Int64? = nil) async throws -> ModelProfileSaveResult {
+        do {
+            let query = revision.map { ["revision": String($0)] } ?? [:]
+            let data = try await request("DELETE", Self.modelProfilePath(id), query: query)
+            return .saved(try JSON.decoder.decode(ModelProfilesCatalog.self, from: data))
+        } catch let error as APIError where error.status == 409 {
+            return .conflict
+        }
+    }
+
     private static func modelProfilePath(_ id: String) -> String {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? id
         return "/api/v1/model-profiles/\(encoded)"

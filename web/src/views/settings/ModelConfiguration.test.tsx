@@ -515,4 +515,77 @@ describe("Server-resolved defaults, origins, warnings, and jump links (#18754)",
       vi.unstubAllGlobals();
     }
   });
+
+  it("shows 5-slot effective overview, collapsed advanced section, and resets pinned child overrides while keeping runtime", async () => {
+    await initI18n("en");
+    current = {
+      ...child({ model: "custom-model" }),
+      runtimes: ["cli", "agentsdk"],
+      override: { model: "custom-model", runtime: "agentsdk" },
+      effective: { provider: "launcher.default", model: "custom-model", runtime: "agentsdk" },
+    };
+    const allPurposes = () => [
+      main,
+      agents,
+      current,
+      readonly,
+      { ...agents, id: "kb", name: "Background", kind: "api", effective: { provider: "launcher.messages", model: "api-default" } },
+      { ...agents, id: "extension.example", name: "Example extension", kind: "api", effective: { provider: "launcher.responses" } },
+    ];
+    const patches: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        current = {
+          ...child({}),
+          override: { runtime: "agentsdk" },
+          effective: { provider: "launcher.default", model: "default-model", effort: "medium", runtime: "agentsdk" },
+          revision: current.revision + 1,
+        };
+        return json({ purpose: current, providers });
+      }
+      if (path.endsWith("/model-config")) return json({ purposes: allPurposes(), providers });
+      if (path.endsWith("/purposes/assistant.supervise")) return json({ error: "not found" }, 404);
+      return json({ error: "unexpected" }, 404);
+    }));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<ModelConfiguration open={null} onOpen={() => {}} onProviders={() => {}} />);
+      });
+      await flush();
+
+      const overview = host.querySelector('[data-testid="model-effective-overview"]');
+      expect(overview).not.toBeNull();
+      expect(overview?.querySelector('[data-testid="overview-slot-main_chat"]')).not.toBeNull();
+      expect(overview?.querySelector('[data-testid="overview-slot-scheduled"]')).not.toBeNull();
+      expect(overview?.querySelector('[data-testid="overview-slot-new_agent"]')).not.toBeNull();
+      expect(overview?.querySelector('[data-testid="overview-slot-background"]')).not.toBeNull();
+      expect(overview?.querySelector('[data-testid="overview-slot-presets"]')).not.toBeNull();
+
+      const advanced = host.querySelector<HTMLDetailsElement>('[data-testid="model-config-advanced"]');
+      expect(advanced).not.toBeNull();
+      expect(advanced?.open).toBe(false);
+      expect(advanced?.textContent).toContain(t("settings-modelconfiguration.manage_providers"));
+
+      const childRow = host.querySelector(`[data-model-purpose="${current.id}"]`)!;
+      expect(childRow.querySelector('[data-testid="purpose-pinned-badge"]')?.textContent).toBe(t("settings-modelconfiguration.pinned_badge"));
+
+      await act(async () => childRow.querySelector<HTMLButtonElement>(`[data-testid="purpose-reset-pinned-${current.id}"]`)!.click());
+      await flush();
+
+      expect(patches).toHaveLength(1);
+      expect(patches[0]).toMatchObject({ provider: null, model: null, effort: null });
+      expect(patches[0].runtime).toBe("agentsdk");
+      expect(host.querySelector(`[data-model-purpose="${current.id}"] [data-testid="purpose-pinned-badge"]`)).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });

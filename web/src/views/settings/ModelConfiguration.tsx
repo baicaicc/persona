@@ -6,10 +6,11 @@ import {
   type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody,
 } from "../../lib/model-config";
 import {
-  agentsOverride, catalogLists, chooseProvider, claudeCodeOnly, configDirChoices, configDirLabel, draftFor, effortOffered, executionForm, followedCategory, isModelRunLauncher, modelConfiguration, modelPatch, overridden,
+  agentsOverride, catalogLists, chooseProvider, claudeCodeOnly, clearPurposeOverride, configDirChoices, configDirLabel, draftFor, effectiveOverviewItems, effortOffered, executionForm, followedCategory, hasChildOverride, isModelRunLauncher, modelConfiguration, modelPatch, overridden,
   ownRecord, parentCategory, parseJumpTarget, permissionModesForProvider, providersFor, purposeDescription, purposeGroups, purposeLaunch, resetPatch, resolvedEffortFallback, resolvedModelDisplay, resolvedProviderDisplay, resolvedPurposeRowSummary, runtimeChoices, saveModelPurpose, supportsField, withPurposeAfter,
   withUsesAfterCategories,
 } from "../../lib/model-config-execution";
+import type { ModelProfile } from "../../lib/model-profiles";
 import { BYPASS_MODE, BYPASS_WARNING, CODEX_EFFORTS, effortTitle, modeTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
@@ -82,6 +83,8 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   const [data, setData] = useState<ModelConfigurationBody | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [activeProfile, setActiveProfile] = useState<ModelProfile | undefined>(undefined);
+  const [resettingId, setResettingId] = useState<string | null>(null);
   // Each load's number: only the latest one's answer is shown, so an older GET still on its way (the first one, a
   // Refresh) cannot put back what a save's reload has just replaced.
   const loads = useRef(0);
@@ -107,13 +110,90 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   };
   useEffect(() => { void load(); }, []);
   const groups = useMemo(() => purposeGroups(data?.purposes ?? [], query, data?.providers), [data, query]);
+  const overview = useMemo(
+    () => (data ? effectiveOverviewItems(data.purposes, data.providers, effortTitle) : []),
+    [data],
+  );
+  const presetNames = useMemo(() => Object.keys(activeProfile?.tiers ?? {}).sort(), [activeProfile]);
+  const resetPinnedPurpose = async (purpose: ModelPurpose) => {
+    if (resettingId) return;
+    setResettingId(purpose.id);
+    try {
+      await clearPurposeOverride(purpose, manager);
+      toast(t("settings-modelconfiguration.pinned_reset_done", { name: purpose.name }), "ok");
+      await load(true);
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setResettingId(null);
+    }
+  };
   const sourceName = (id?: string) => data?.purposes.find((p) => p.id === id)?.name ?? id;
   const categoryOf = (p: ModelPurpose) => data ? followedCategory(p, data.purposes) : undefined;
 
   return (
     <>
       <h2 className="mb-3 px-1 text-[15px] font-semibold text-ink">{t("settings-nav.tab_model_config")}</h2>
-      <ModelProfiles manager={manager} providers={data?.providers} purposes={data?.purposes} onChanged={() => void load()} onJump={onJump} />
+      <ModelProfiles
+        manager={manager}
+        providers={data?.providers}
+        purposes={data?.purposes}
+        onChanged={() => void load()}
+        onJump={onJump}
+        onActiveProfileChange={setActiveProfile}
+      />
+      {data && (
+        <div data-testid="model-effective-overview" className="mb-4 rounded-card bg-surface px-3.5 py-3 shadow-card">
+          <h3 className="mb-2 text-label font-semibold text-ink">{t("settings-modelconfiguration.overview_title")}</h3>
+          <div className="divide-y divide-line">
+            {overview.map((entry) => {
+              const pinnedPurpose = entry.pinned ? entry.purpose : undefined;
+              return (
+                <div key={entry.slot} data-testid={`overview-slot-${entry.slot}`} className="flex items-center justify-between gap-2 py-2 first:pt-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-label font-medium text-ink">
+                      <span>{t(`settings-modelconfiguration.overview_${entry.slot}`)}</span>
+                      {pinnedPurpose && (
+                        <span className="rounded-control bg-inset px-1.5 py-0.5 text-submeta font-medium text-accent-ink">
+                          {t("settings-modelconfiguration.pinned_badge")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-submeta text-ink-2">
+                      {entry.resolvedText || t("settings-modelconfiguration.not_configured")}
+                    </div>
+                    {entry.originLabel && (
+                      <div className="truncate text-submeta text-ink-3">{entry.originLabel}</div>
+                    )}
+                  </div>
+                  {pinnedPurpose && (
+                    <Button
+                      tone="quiet"
+                      size="sm"
+                      testId={`reset-pinned-${pinnedPurpose.id}`}
+                      busy={resettingId === pinnedPurpose.id}
+                      disabled={Boolean(resettingId)}
+                      onClick={() => void resetPinnedPurpose(pinnedPurpose)}
+                    >
+                      {t("settings-modelconfiguration.follow_scheme")}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+            <div data-testid="overview-slot-presets" className="flex items-center justify-between gap-2 pt-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-label font-medium text-ink">{t("settings-modelconfiguration.overview_presets")}</div>
+                <div className="truncate text-submeta text-ink-2">
+                  {activeProfile
+                    ? (presetNames.length > 0 ? `${activeProfile.name} · ${presetNames.join(" · ")}` : t("settings-modelprofiles.no_tiers"))
+                    : t("settings-modelprofiles.none_active")}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="mb-4 flex items-center gap-2">
         <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
           <Icon name="search" size={13} stroke={2} className="text-ink-3" />
@@ -130,11 +210,27 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
       {groups.map(([group, purposes]) => (
         <Group key={group} title={group} footer={purposes.some((p) => p.id === "assistant") ? t("settings-modelconfiguration.schedule_default") : undefined}>
           {purposes.map((p) => (
-            <PurposeRow key={p.id} purpose={p} providers={data?.providers ?? []} sourceName={sourceName} category={categoryOf(p)} onOpen={() => onOpen(p.id)} />
+            <PurposeRow
+              key={p.id}
+              purpose={p}
+              providers={data?.providers ?? []}
+              sourceName={sourceName}
+              category={categoryOf(p)}
+              onOpen={() => onOpen(p.id)}
+              resetting={resettingId === p.id}
+              onResetPinned={hasChildOverride(p) ? (target) => void resetPinnedPurpose(target) : undefined}
+            />
           ))}
         </Group>
       ))}
-      <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
+      <details data-testid="model-config-advanced" className="mt-4 rounded-card bg-surface px-3.5 py-2.5 shadow-card">
+        <summary className="cursor-pointer select-none text-label font-medium text-ink-2">
+          {t("settings-modelconfiguration.advanced_section")}
+        </summary>
+        <div className="pt-2.5">
+          <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
+        </div>
+      </details>
       <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void load()} />
     </>
   );
@@ -142,7 +238,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
 
 /** A sibling help button keeps the editing row a single, unnested button.
  * Details expand inside the card so they stay reachable on narrow screens and at larger text sizes. */
-function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { purpose: ModelPurpose; providers: ModelProvider[]; sourceName: (id?: string) => string | undefined; category?: ModelPurpose; onOpen: () => void }) {
+function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onResetPinned, resetting }: { purpose: ModelPurpose; providers: ModelProvider[]; sourceName: (id?: string) => string | undefined; category?: ModelPurpose; onOpen: () => void; onResetPinned?: (purpose: ModelPurpose) => void; resetting?: boolean }) {
   const machines = useStore((s) => s.machines);
   const form = executionForm(p, providers, machines);
   const directAPI = p.kind === "api" && !ownRecord(p) && providers.find((v) => v.id === p.effective.provider)?.kind === "api";
@@ -171,6 +267,7 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { p
     input: formatTokens(usage.input_tokens), output: formatTokens(usage.output_tokens), cache_write: formatTokens(usage.cache_creation_input_tokens),
     cache_read: formatTokens(usage.cache_read_input_tokens), failures: formatNumber(usage.failures),
   }) : "";
+  const isPinnedChild = hasChildOverride(p);
   return <div ref={row} data-model-purpose={p.id} onMouseLeave={() => { if (!pinned) setHelp(false); }}
     onKeyDown={(event) => { if (event.key === "Escape") { setHelp(false); setPinned(false); event.stopPropagation(); } }}>
     <div className="flex items-center pr-1">
@@ -181,6 +278,7 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { p
           <div className="truncate">{p.kind === "launcher" && permissionMode ? `${resolvedPurposeRowSummary(p, providers, effortTitle)} · ${modeTitle(permissionMode)}` : resolvedPurposeRowSummary(p, providers, effortTitle)}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <Pill wrap>{form.label} · {form.backend}</Pill>
+            {isPinnedChild && <span data-testid="purpose-pinned-badge" className="font-medium text-accent-ink">{t("settings-modelconfiguration.pinned_badge")}</span>}
             {inheritance && <span className="whitespace-normal">{inheritance}</span>}
             {p.effective_resolved?.origin_label && p.effective_resolved.origin_label !== p.inherited_from && (
               <span data-testid="purpose-origin" className="whitespace-normal">{p.effective_resolved.origin_label}</span>
@@ -199,6 +297,11 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { p
           </div>}
         </>} />
       </div>
+      {isPinnedChild && onResetPinned && (
+        <Button tone="quiet" size="sm" testId={`purpose-reset-pinned-${p.id}`} busy={resetting} disabled={resetting} onClick={() => onResetPinned(p)}>
+          {t("settings-modelconfiguration.follow_scheme")}
+        </Button>
+      )}
       <button type="button" className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover focus-visible:outline-accent"
         aria-label={t("settings-modelconfiguration.execution_help", { name: p.name })} aria-expanded={help} aria-controls={helpID}
         onMouseEnter={() => setHelp(true)} onFocus={() => setHelp(true)}

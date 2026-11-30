@@ -3,7 +3,7 @@ import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwne
 import { lazyPage } from "../../lib/lazy-page";
 import { onDefaultManager, onManagerChoice, shownManager } from "../../lib/manager-choice";
 import { providerName, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
-import { parseJumpTarget, resolvedModelDisplay, resolvedProviderDisplay } from "../../lib/model-config-execution";
+import { parseJumpTarget, pinnedChildOverrides, resolvedModelDisplay, resolvedProviderDisplay } from "../../lib/model-config-execution";
 import {
   captureProfileInput,
   clearModelProfiles,
@@ -111,12 +111,14 @@ export function ModelProfiles({
   purposes,
   onChanged,
   onJump,
+  onActiveProfileChange,
 }: {
   manager?: string;
   providers?: ModelProvider[];
   purposes?: ModelPurpose[];
   onChanged: () => void;
   onJump?: (target: string) => void;
+  onActiveProfileChange?: (profile: ModelProfile | undefined) => void;
 }) {
   const context = useSyncExternalStore(subscribeProfileContext, profileContext, profileContext);
   const owner = credentialOwner();
@@ -131,6 +133,7 @@ export function ModelProfiles({
       purposes={purposes}
       onChanged={onChanged}
       onJump={onJump}
+      onActiveProfileChange={onActiveProfileChange}
     />
   );
 }
@@ -143,6 +146,7 @@ function ModelProfilesForOwner({
   purposes,
   onChanged,
   onJump,
+  onActiveProfileChange,
 }: {
   manager: string;
   owner: string;
@@ -151,6 +155,7 @@ function ModelProfilesForOwner({
   purposes?: ModelPurpose[];
   onChanged: () => void;
   onJump?: (target: string) => void;
+  onActiveProfileChange?: (profile: ModelProfile | undefined) => void;
 }) {
   const [data, setData] = useState<Profiles | null>(null);
   const [readError, setReadError] = useState("");
@@ -169,7 +174,7 @@ function ModelProfilesForOwner({
   const [editRevision, setEditRevision] = useState(0);
   const [editSyncKey, setEditSyncKey] = useState(0);
   const [busyAction, setBusyAction] = useState<
-    "apply" | "rollback" | "save" | "capture" | "capture-apply" | "create" | "deactivate" | "delete" | "clear" | null
+    "apply" | "rollback" | "save" | "save-apply" | "capture" | "capture-apply" | "create" | "deactivate" | "delete" | "clear" | null
   >(null);
   const busy = useSyncExternalStore(subscribeWrites, () => pendingWrites.has(manager), () => false);
   const token = useRef(getToken()).current;
@@ -179,6 +184,8 @@ function ModelProfilesForOwner({
   const interaction = useRef(0);
   const changed = useRef(onChanged);
   changed.current = onChanged;
+  const activeProfileChanged = useRef(onActiveProfileChange);
+  activeProfileChanged.current = onActiveProfileChange;
   const current = () => mounted.current && profileContext() === context && credentialOwner() === owner;
   const invalidateRead = () => { readNumber.current++; readAbort.current?.abort(); readAbort.current = null; };
   useLayoutEffect(() => {
@@ -274,6 +281,57 @@ function ModelProfilesForOwner({
         const isConflict = e instanceof ApiError && e.status === 409;
         setConflict(isConflict);
         setActionError(isConflict ? t("settings-modelprofiles.conflict") : errorText(e));
+      }
+    } finally {
+      pendingWrites.delete(manager);
+      if (current()) setBusyAction(null);
+      writesChanged();
+    }
+  };
+
+  const saveAndApply = async (id: string, input: ModelProfileSaveInput) => {
+    if (!current() || pendingWrites.has(manager)) return;
+    pendingWrites.add(manager);
+    setBusyAction("save-apply");
+    writesChanged();
+    invalidateRead();
+    const edit = ++interaction.current;
+    setReadError(""); setActionError(""); setConflict(false);
+    const reqContext = { token, tokenOwner: owner, isAuthContextCurrent: current };
+    try {
+      let saved: Profiles;
+      try {
+        saved = await saveModelProfile(id, input, manager, reqContext);
+      } catch (e) {
+        if (current() && edit === interaction.current) {
+          const isConflict = e instanceof ApiError && e.status === 409;
+          setConflict(isConflict);
+          setActionError(isConflict ? t("settings-modelprofiles.conflict") : errorText(e));
+        }
+        return;
+      }
+      if (!current()) return;
+      setData(saved);
+      if (edit === interaction.current) setEditRevision(saved.revision ?? 0);
+      try {
+        const applied = await switchModelProfile(id, manager, reqContext);
+        if (current()) {
+          setData(applied);
+          if (edit === interaction.current) {
+            setEditRevision(applied.revision ?? 0);
+            setEditing(false);
+            setSelected(null);
+          }
+          const appliedName = applied.profiles.find((p) => p.id === id)?.name || input.name;
+          toast(t("settings-modelprofiles.saved_and_applied", { name: appliedName }), "ok");
+          changed.current();
+        }
+      } catch (e) {
+        if (current() && edit === interaction.current) {
+          setEditSyncKey((n) => n + 1);
+          setActionError(t("settings-modelprofiles.apply_failed_after_save", { error: errorText(e) }));
+          changed.current();
+        }
       }
     } finally {
       pendingWrites.delete(manager);
@@ -632,7 +690,11 @@ function ModelProfilesForOwner({
   const createValidation = validateNewProfile(createName, createId, createDescription, existingIds);
   const profile = profiles.find((p) => p.id === selected);
   const activeProfile = data?.active ? profiles.find((p) => p.id === data.active) : undefined;
+  useEffect(() => {
+    activeProfileChanged.current?.(activeProfile);
+  }, [activeProfile]);
   const drift = profile ? profileApplyDrift(profile, activeProfile) : null;
+  const pinnedOverrides = pinnedChildOverrides(purposes ?? []);
   const dialogOpen = Boolean(profile || creating || confirmingClearAll);
   const tiers = Object.entries(profile?.tiers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const purposeEntries = Object.entries(profile?.purposes ?? {}).sort(([a], [b]) => {
@@ -934,10 +996,12 @@ function ModelProfilesForOwner({
             providers={providers}
             busy={busy}
             saving={busyAction === "save"}
+            savingAndApplying={busyAction === "save-apply"}
             capturing={busyAction === "capture"}
             error={error}
             conflict={conflict}
             onSave={(input) => save(profile.id, input)}
+            onSaveAndApply={(input) => saveAndApply(profile.id, input)}
             onCapture={() => capture(profile.id, profile, { keepEditing: true })}
             onDelete={() => { clearErrors(); setEditing(false); setConfirmingDelete(true); }}
             onReload={reloadForEdit}
@@ -993,6 +1057,12 @@ function ModelProfilesForOwner({
                 {t("settings-modelprofiles.confirm_capture_active_hint", { active: activeProfile.name })}
               </p>
             )
+          )}
+
+          {pinnedOverrides.length > 0 && (
+            <p data-testid="profile-apply-pinned-notice" className="rounded-control bg-inset px-3 py-2 text-submeta text-ink-2">
+              {t("settings-modelprofiles.apply_pinned_notice", { names: pinnedOverrides.map((p) => p.name).join(" · ") })}
+            </p>
           )}
         </div>
       ) : profile ? (

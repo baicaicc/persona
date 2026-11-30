@@ -547,4 +547,78 @@ struct ModelProfilesModelTests {
         #expect(tierSummary.contains("Codex"))
         #expect(tierSummary.contains("GPT-6.2 Sol (gpt-6.2-sol)"))
     }
+
+    @Test func suggestIDAndValidationEnforceRules() {
+        #expect(ModelProfilesLogic.suggestProfileID(from: "Work Fast", existingIDs: []) == "work-fast")
+        #expect(ModelProfilesLogic.suggestProfileID(from: "Work Fast", existingIDs: ["work-fast"]) == "work-fast-2")
+        #expect(ModelProfilesLogic.suggestProfileID(from: "极速方案", existingIDs: ["profile-1"]) == "profile-2")
+        #expect(ModelProfilesLogic.suggestProfileID(from: "rollback", existingIDs: []) == "rollback-2")
+        let reservedID = ModelProfilesLogic.validateNewProfile(name: "Rollback", id: "rollback", description: "", existingIDs: [])
+        #expect(!reservedID.ok && reservedID.idError != nil)
+
+        let valid = ModelProfilesLogic.validateNewProfile(name: "Daily", id: "daily", description: "Everyday", existingIDs: ["economy"])
+        #expect(valid.ok)
+        let dup = ModelProfilesLogic.validateNewProfile(name: "Daily", id: "economy", description: "", existingIDs: ["economy"])
+        #expect(!dup.ok && dup.idError != nil)
+        let badID = ModelProfilesLogic.validateNewProfile(name: "Daily", id: "Invalid ID", description: "", existingIDs: [])
+        #expect(!badID.ok && badID.idError != nil)
+    }
+
+    @Test func createDeactivateDeleteAndSaveAndApplyLifecycle() async throws {
+        let hub = FakeHub()
+        var currentCatalog = Self.catalogJSON
+        hub.on("GET", "/api/v1/model-profiles") { _ in Data(currentCatalog.utf8) }
+        hub.on("PUT", "/api/v1/model-profiles/custom-one") { req in
+            let body = try self.decodeJSON(try #require(req.body))
+            #expect(body["capture"] as? Bool == true)
+            #expect(body["pin_resolved"] as? Bool == true)
+            currentCatalog = #"{"revision":5,"active":"performance","profiles":[{"id":"performance","name":"Performance","active":true,"changes":[],"purposes":{},"tiers":{}},{"id":"custom-one","name":"Custom One","active":false,"changes":[],"purposes":{},"tiers":{}}],"events":[]}"#
+            return Data(currentCatalog.utf8)
+        }
+        hub.on("POST", "/api/v1/model-profiles/deactivate") { _ in
+            currentCatalog = #"{"revision":6,"profiles":[{"id":"performance","name":"Performance","active":false,"changes":[],"purposes":{},"tiers":{}},{"id":"custom-one","name":"Custom One","active":false,"changes":[],"purposes":{},"tiers":{}}],"events":[]}"#
+            return Data(currentCatalog.utf8)
+        }
+        var failDeleteConflict = true
+        hub.on("DELETE", "/api/v1/model-profiles/custom-one") { req in
+            #expect(req.query["revision"] == "6")
+            if failDeleteConflict {
+                throw APIError(status: 409, message: "conflict")
+            }
+            currentCatalog = #"{"revision":7,"profiles":[{"id":"performance","name":"Performance","active":false,"changes":[],"purposes":{},"tiers":{}}],"events":[]}"#
+            return Data(currentCatalog.utf8)
+        }
+        hub.on("PUT", "/api/v1/model-profiles/performance") { _ in
+            Data(#"{"revision":8,"active":"performance","profiles":[{"id":"performance","name":"Performance v2","active":true,"changes":[],"purposes":{},"tiers":{}}],"events":[]}"#.utf8)
+        }
+        var failApply = true
+        hub.on("POST", "/api/v1/model-profiles/performance/apply") { _ in
+            if failApply {
+                throw APIError(status: 500, message: "apply failed")
+            }
+            return Data(#"{"revision":9,"active":"performance","profiles":[{"id":"performance","name":"Performance v2","active":true,"changes":[],"purposes":{},"tiers":{}}],"events":[]}"#.utf8)
+        }
+
+        let model = ModelProfilesModel(deps: .init(api: { hub.client }))
+        await model.load()
+        #expect(await model.create(id: "custom-one", name: "Custom One", description: ""))
+        #expect(model.catalog?.revision == 5)
+        #expect(await model.deactivate())
+        #expect(model.activeProfile == nil)
+        #expect(!(await model.delete(id: "custom-one")))
+        #expect(model.conflict)
+        failDeleteConflict = false
+        #expect(await model.delete(id: "custom-one"))
+        #expect(model.catalog?.revision == 7)
+
+        let saveFailApply = await model.saveAndApply(id: "performance", input: ModelProfileSaveInput(revision: 7, name: "Performance v2"))
+        #expect(saveFailApply == .applyFailedAfterSave)
+        #expect(model.displayedError?.contains("apply failed") == true)
+        #expect(model.catalog?.revision == 8)
+
+        failApply = false
+        let saveApplyOK = await model.saveAndApply(id: "performance", input: ModelProfileSaveInput(revision: 8, name: "Performance v2"))
+        #expect(saveApplyOK == .applied)
+        #expect(model.catalog?.revision == 9)
+    }
 }

@@ -493,4 +493,13 @@
     <string name="settings_src_model_origin">Origin</string>
     <string name="settings_src_model_open_origin">Open config</string>
     <string name="settings_src_model_follow_default_value">Use default (%1$s)</string>
+    <string name="settings_src_model_overview_title">Running right now</string>
+    <string name="settings_src_model_overview_main_chat">Main chat</string>
+    <string name="settings_src_model_overview_scheduled">Scheduled tasks</string>
+    <string name="settings_src_model_overview_new_agent">New agent</string>
+    <string name="settings_src_model_overview_background">Background</string>
+    <string name="settings_src_model_overview_presets">Agent presets</string>
+    <string name="settings_src_model_follow_scheme">Follow scheme</string>
+    <string name="settings_src_model_pinned_badge">Pinned</string>
+    <string name="settings_src_model_pinned_reset_done">%1$s now follows defaults</string>
 </resources>

@@ -47,9 +47,10 @@ struct ModelConfigurationView: View {
     @Environment(AppModel.self) private var app
     @State private var page = ModelConfigurationModel()
     @State private var profiles = ModelProfilesModel()
-    @State private var scopeExpanded = false
+    @State private var advancedExpanded = false
     @State private var editing: ModelPurposeRoute?
     @State private var selectedProfile: ModelProfileSheetRoute?
+    @State private var creatingProfile = false
 
     var body: some View {
         SettingsForm {
@@ -62,6 +63,25 @@ struct ModelConfigurationView: View {
             if page.loading && !page.loaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, Theme.Space.xl)
             }
+            ModelProfilesSection(
+                profiles: profiles,
+                onSelect: { selectedProfile = ModelProfileSheetRoute(id: $0.id) },
+                onCreate: { profiles.clearErrors(); creatingProfile = true },
+                onDeactivate: { Task { await deactivateProfile() } },
+                onRollback: { Task { await rollbackProfile() } },
+                onRetry: { Task { await profiles.load() } }
+            )
+            if !page.purposes.isEmpty {
+                Section {
+                    ForEach(page.effectiveOverviewItems) { entry in
+                        overviewRow(entry)
+                    }
+                    overviewPresetsRow
+                } header: {
+                    Text("Running right now")
+                }
+                .accessibilityIdentifier("model-effective-overview")
+            }
             if !page.categories.isEmpty {
                 Section {
                     ForEach(page.categories + page.independentPurposes) { category in
@@ -70,23 +90,6 @@ struct ModelConfigurationView: View {
                     }
                 } header: {
                     Text("Choose models for each use.")
-                }
-                Section {
-                    DisclosureGroup(isExpanded: $scopeExpanded) {
-                        VStack(alignment: .leading, spacing: Theme.Space.l) {
-                            ForEach(page.categories) { category in
-                                VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                                    Text(category.name).font(Theme.Font.labelStrong)
-                                    Text((category.uses ?? []).map(\.name).joined(separator: "、"))
-                                        .font(Theme.Font.label).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .padding(.vertical, Theme.Space.s)
-                    } label: {
-                        Text("Applies To").font(Theme.Font.body).lineLimit(1)
-                    }
-                    .accessibilityIdentifier("model-config-scope")
                 } footer: {
                     Text("Categories provide defaults. A separately configured use keeps its own settings. Changes take effect from the next run.")
                         .font(Theme.Font.caption)
@@ -95,21 +98,33 @@ struct ModelConfigurationView: View {
                 EmptyStateView(symbol: Theme.Icon.model, title: String(localized: "No Model Configuration Yet"), message: String(localized: "Connect to a hub that supports model configuration by category to set it up here."))
                     .listRowBackground(Color.clear)
             }
-            ModelProfilesSection(
-                profiles: profiles,
-                onSelect: { selectedProfile = ModelProfileSheetRoute(id: $0.id) },
-                onRollback: { Task { await rollbackProfile() } },
-                onRetry: { Task { await profiles.load() } }
-            )
-            if showsAdvancedProviders {
+            if !page.categories.isEmpty || showsAdvancedProviders {
                 Section {
-                    NavigationLink(value: ModelLaunchersRoute()) {
-                        SettingsRow(title: String(localized: "Providers and Keys"), symbol: Theme.Icon.model, tint: Theme.ai)
+                    DisclosureGroup(isExpanded: $advancedExpanded) {
+                        if !page.categories.isEmpty {
+                            VStack(alignment: .leading, spacing: Theme.Space.l) {
+                                ForEach(page.categories) { category in
+                                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                                        Text(category.name).font(Theme.Font.labelStrong)
+                                        Text((category.uses ?? []).map(\.name).joined(separator: "、"))
+                                            .font(Theme.Font.label).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, Theme.Space.s)
+                            .accessibilityIdentifier("model-config-scope")
+                        }
+                        if showsAdvancedProviders {
+                            NavigationLink(value: ModelLaunchersRoute()) {
+                                SettingsRow(title: String(localized: "Providers and Keys"), symbol: Theme.Icon.model, tint: Theme.ai)
+                            }
+                            .lineLimit(1)
+                            .accessibilityIdentifier("settings-model-providers")
+                        }
+                    } label: {
+                        Text("Advanced").font(Theme.Font.body).lineLimit(1)
                     }
-                    .lineLimit(1)
-                    .accessibilityIdentifier("settings-model-providers")
-                } header: {
-                    Text("Advanced")
+                    .accessibilityIdentifier("model-config-advanced")
                 } footer: {
                     Text("Manage connections and keys. Choose how a model runs inside each use's advanced settings.")
                 }
@@ -124,8 +139,16 @@ struct ModelConfigurationView: View {
                 profiles: profiles,
                 purposes: page.purposes,
                 providers: page.providers,
+                pinnedOverrides: page.pinnedChildOverrides,
                 onChanged: { await page.load() },
                 onClose: { selectedProfile = nil }
+            )
+        }
+        .sheet(isPresented: $creatingProfile) {
+            CreateModelProfileSheet(
+                profiles: profiles,
+                onCreated: { await page.load() },
+                onClose: { creatingProfile = false }
             )
         }
         .task {
@@ -142,6 +165,16 @@ struct ModelConfigurationView: View {
         }
     }
 
+    private func deactivateProfile() async {
+        if await profiles.deactivate() {
+            Haptics.success()
+            app.toast = Toast(String(localized: "Active scheme turned off. Live model settings unchanged."), style: .success)
+            await page.load()
+        } else {
+            Haptics.error()
+        }
+    }
+
     private func rollbackProfile() async {
         if await profiles.rollback() {
             Haptics.success()
@@ -152,13 +185,85 @@ struct ModelConfigurationView: View {
         }
     }
 
+    private func resetPinnedPurpose(_ purpose: ModelPurpose) async {
+        if await page.resetPurposeOverride(purpose) {
+            Haptics.success()
+            app.toast = Toast(String(localized: "\(purpose.name) now follows defaults"), style: .success)
+        } else {
+            Haptics.error()
+        }
+    }
+
+    private func overviewRow(_ entry: ModelConfigurationModel.EffectiveOverviewEntry) -> some View {
+        HStack(alignment: .center, spacing: Theme.Space.s) {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                HStack(spacing: Theme.Space.xs) {
+                    Text(entry.slot.title).font(Theme.Font.body).lineLimit(1)
+                    if entry.pinned {
+                        Chip(text: String(localized: "Pinned [Model Configuration]"), look: .tint(Theme.accent), compact: true)
+                    }
+                }
+                Text(entry.resolvedText.isEmpty ? String(localized: "Not set up") : entry.resolvedText)
+                    .font(Theme.Font.label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let origin = entry.originLabel {
+                    Text(origin)
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            if entry.pinned, let pinnedPurpose = entry.purpose {
+                Spacer(minLength: Theme.Space.s)
+                Button {
+                    Task { await resetPinnedPurpose(pinnedPurpose) }
+                } label: {
+                    if page.resettingPurposeID == pinnedPurpose.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Follow scheme [Model Configuration]").buttonLabelLine()
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(Theme.Font.label)
+                .disabled(page.resettingPurposeID != nil || page.loading || page.saving)
+                .accessibilityIdentifier("overview-reset-\(pinnedPurpose.id)")
+            }
+        }
+        .padding(.vertical, Theme.Space.xxs)
+        .accessibilityIdentifier("overview-slot-\(entry.id)")
+    }
+
+    private var overviewPresetsRow: some View {
+        let presetNames = profiles.activeProfile.map { $0.tiers.keys.sorted() } ?? []
+        let detail: String = if let active = profiles.activeProfile {
+            presetNames.isEmpty
+                ? String(localized: "No Agent presets defined in this profile.")
+                : "\(active.displayName) · \(presetNames.joined(separator: " · "))"
+        } else {
+            String(localized: "No scheme is active")
+        }
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            Text("Agent Presets [Model Profiles]").font(Theme.Font.body).lineLimit(1)
+            Text(detail).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .padding(.vertical, Theme.Space.xxs)
+        .accessibilityIdentifier("overview-slot-presets")
+    }
+
     @ViewBuilder private func categoryLink(_ category: ModelPurpose) -> some View {
         NavigationLink(value: ModelPurposeRoute(id: category.id)) { categoryLabel(category) }
     }
 
     private func categoryLabel(_ category: ModelPurpose) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-            Text(category.id == "lark.agent" ? String(localized: "Lark /agent") : category.name).font(Theme.Font.body).lineLimit(1)
+            HStack(spacing: Theme.Space.xs) {
+                Text(category.id == "lark.agent" ? String(localized: "Lark /agent") : category.name).font(Theme.Font.body).lineLimit(1)
+                if ModelConfigurationModel.hasChildOverride(category) {
+                    Chip(text: String(localized: "Pinned [Model Configuration]"), look: .tint(Theme.accent), compact: true)
+                }
+            }
             // What the use is for, in the hub's sentence (#5806); a hub from before sends none, and the row is as it was.
             if let note = category.purposeNote {
                 Text(note).font(Theme.Font.caption).foregroundStyle(.secondary)

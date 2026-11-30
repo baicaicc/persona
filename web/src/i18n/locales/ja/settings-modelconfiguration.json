@@ -124,5 +124,15 @@
   "jump_agent": "{agent} 設定を開く",
   "jump_providers": "モデルプロバイダーを開く",
   "local_config_warning_title": "ローカル設定の注意",
-  "follow_default_resolved": "デフォルトに従う（{detail}）"
+  "follow_default_resolved": "デフォルトに従う（{detail}）",
+  "overview_title": "現在の適用状況",
+  "overview_main_chat": "メインチャット",
+  "overview_scheduled": "定期タスク",
+  "overview_new_agent": "新規 Agent",
+  "overview_background": "バックグラウンド",
+  "overview_presets": "Agent プリセット",
+  "follow_scheme": "スキームに従う",
+  "pinned_badge": "個別固定",
+  "pinned_reset_done": "「{name}」を既定追従に戻しました",
+  "advanced_section": "詳細設定"
 }

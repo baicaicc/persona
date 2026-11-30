@@ -94,10 +94,12 @@ export function ModelProfileEditor({
   providers: propProviders,
   busy,
   saving,
+  savingAndApplying,
   capturing,
   error,
   conflict,
   onSave,
+  onSaveAndApply,
   onCapture,
   onDelete,
   onReload,
@@ -111,10 +113,12 @@ export function ModelProfileEditor({
   providers?: ModelProvider[];
   busy: boolean;
   saving?: boolean;
+  savingAndApplying?: boolean;
   capturing?: boolean;
   error: string;
   conflict: boolean;
   onSave: (input: ModelProfileSaveInput) => Promise<void>;
+  onSaveAndApply?: (input: ModelProfileSaveInput) => Promise<void>;
   onCapture?: () => Promise<void>;
   onDelete?: () => void;
   onReload: () => Promise<void>;
@@ -331,6 +335,11 @@ export function ModelProfileEditor({
   const handleSave = () => {
     if (!canSave) return;
     void onSave(draftToProfileInput(draft, revision));
+  };
+
+  const handleSaveAndApply = () => {
+    if (!canSave || !onSaveAndApply) return;
+    void onSaveAndApply(draftToProfileInput(draft, revision));
   };
 
   const chatEffortKnown = providers.some((p) => p.chat_effort === true);
@@ -562,18 +571,41 @@ export function ModelProfileEditor({
               </Button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button tone="quiet" disabled={busy} onClick={onCancel}>
               {t("common.cancel")}
             </Button>
-            <Button
-              tone="primary"
-              busy={saving ?? busy}
-              disabled={!canSave || (!dirty && !conflict)}
-              onClick={handleSave}
-            >
-              {t("settings-modelprofiles.save")}
-            </Button>
+            {profile.active && onSaveAndApply ? (
+              <>
+                <Button
+                  tone="secondary"
+                  testId="profile-save-only-button"
+                  busy={saving}
+                  disabled={!canSave || (!dirty && !conflict)}
+                  onClick={handleSave}
+                >
+                  {t("settings-modelprofiles.save_only")}
+                </Button>
+                <Button
+                  tone="primary"
+                  testId="profile-save-and-apply-button"
+                  busy={savingAndApplying}
+                  disabled={!canSave || (!dirty && !conflict)}
+                  onClick={handleSaveAndApply}
+                >
+                  {t("settings-modelprofiles.save_and_apply")}
+                </Button>
+              </>
+            ) : (
+              <Button
+                tone="primary"
+                busy={saving ?? busy}
+                disabled={!canSave || (!dirty && !conflict)}
+                onClick={handleSave}
+              >
+                {t("settings-modelprofiles.save")}
+              </Button>
+            )}
           </div>
         </div>
       </div>

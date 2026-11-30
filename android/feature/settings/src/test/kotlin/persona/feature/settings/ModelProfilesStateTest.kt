@@ -424,4 +424,119 @@ class ModelProfilesStateTest {
         )
         assertEquals("high", purposeDefaultEffort(overriddenPurpose, "", "", listWithLocal))
     }
+
+    @Test fun createDeactivateDeleteSaveAndApplyAndChildOverrideReset() = runBlocking {
+        assertEquals("work-fast", suggestProfileId("Work Fast", emptyList()))
+        assertEquals("work-fast-2", suggestProfileId("Work Fast", listOf("work-fast")))
+        assertEquals("profile-2", suggestProfileId("极速", listOf("profile-1")))
+        assertEquals("rollback-2", suggestProfileId("rollback", emptyList()))
+        assertFalse(validateNewProfile("Rollback", "rollback", "", emptyList()).ok)
+
+        val valid = validateNewProfile("Daily", "daily", "Everyday", listOf("economy"))
+        assertTrue(valid.ok)
+        assertFalse(validateNewProfile("Daily", "economy", "", listOf("economy")).ok)
+        assertFalse(validateNewProfile("Daily", "Bad ID", "", emptyList()).ok)
+
+        var revision = 3L
+        var view = sampleView
+        var conflictDelete = true
+        var failApply = true
+        val model = ModelProfilesModel(
+            object : ModelConfiguration {
+                override suspend fun catalog() = ModelCatalog()
+                override suspend fun purpose(id: String) = throw ModelPurposeNotFound(id)
+                override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft) = ModelPurposeSave.Conflict
+                override suspend fun providerModels(provider: String, refresh: Boolean, machine: String?): ProviderModels? = null
+                override suspend fun profiles() = view
+                override suspend fun applyProfile(id: String): ModelProfilesView {
+                    if (failApply) throw HubFailure(HubError.Server, "apply failed", 500)
+                    revision++
+                    view = view.copy(revision = revision, active = id)
+                    return view
+                }
+                override suspend fun rollbackProfile() = view
+                override suspend fun saveProfile(id: String, input: ModelProfileSaveInput): ModelProfileSave {
+                    revision++
+                    val added = ModelProfile(id = id, name = input.name, description = input.description, active = id == view.active)
+                    val updated = view.profiles.filterNot { it.id == id } + added
+                    view = view.copy(revision = revision, profiles = updated)
+                    return ModelProfileSave.Saved(view)
+                }
+                override suspend fun deactivateProfile(): ModelProfilesView {
+                    revision++
+                    view = view.copy(revision = revision, active = null, profiles = view.profiles.map { it.copy(active = false) })
+                    return view
+                }
+                override suspend fun deleteProfile(id: String, revision: Long?): ModelProfileSave {
+                    if (conflictDelete) return ModelProfileSave.Conflict
+                    view = view.copy(revision = (revision ?: 0L) + 1L, profiles = view.profiles.filterNot { it.id == id })
+                    return ModelProfileSave.Saved(view)
+                }
+            },
+        )
+        assertNotNull(model.load())
+        assertTrue(model.create("custom-one", "Custom One", "Desc"))
+        assertTrue(model.state.value.view?.profiles?.any { it.id == "custom-one" } == true)
+
+        assertTrue(model.deactivate())
+        assertNull(model.state.value.view?.active)
+
+        assertFalse(model.delete("custom-one"))
+        assertTrue(model.state.value.conflict)
+        conflictDelete = false
+        assertTrue(model.delete("custom-one"))
+        assertFalse(model.state.value.view?.profiles?.any { it.id == "custom-one" } == true)
+
+        val failResult = model.saveAndApply("performance", ModelProfileSaveInput(revision = 5, name = "Performance v2"))
+        assertEquals(SaveAndApplyResult.ApplyFailedAfterSave, failResult)
+        assertNotNull(model.state.value.actionError)
+
+        failApply = false
+        val okResult = model.saveAndApply("performance", ModelProfileSaveInput(revision = 6, name = "Performance v2"))
+        assertEquals(SaveAndApplyResult.Applied, okResult)
+        assertNull(model.state.value.actionError)
+
+        // Child override detection excludes runtime-only/non-scheme fields, and resetOverride preserves runtime.
+        val runtimeOnly = ModelPurpose(
+            id = "assistant.main",
+            name = "Main chat",
+            group = "Everyday",
+            parent = "assistant",
+            override = ModelBinding(),
+            fields = listOf("provider", "model", "effort", "runtime"),
+        )
+        val pinnedChild = ModelPurpose(
+            id = "lark.agent",
+            name = "Lark /agent",
+            group = "Agents",
+            parent = "agent.new",
+            override = ModelBinding(model = "sonnet"),
+            effective = ModelBinding(provider = "launcher.claude", model = "sonnet"),
+            revision = 7,
+            fields = listOf("provider", "model", "effort", "runtime"),
+        )
+        assertFalse(hasChildOverride(runtimeOnly))
+        assertTrue(hasChildOverride(pinnedChild))
+
+        var savedDraft: ModelConfigurationDraft? = null
+        var clearedCatalog = ModelCatalog(listOf(runtimeOnly, pinnedChild.copy(override = ModelBinding(), revision = 8)))
+        val catalogModel = ModelCatalogModel(
+            object : ModelConfiguration {
+                override suspend fun catalog() = clearedCatalog
+                override suspend fun purpose(id: String) = throw ModelPurposeNotFound(id)
+                override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft): ModelPurposeSave {
+                    savedDraft = draft
+                    val patch = draft.patch(purpose)
+                    assertFalse("resetOverride must preserve runtime", patch.containsKey("runtime"))
+                    clearedCatalog = ModelCatalog(listOf(runtimeOnly, pinnedChild.copy(override = ModelBinding(), revision = 8)))
+                    return ModelPurposeSave.Saved(ModelPurposeDetail(clearedCatalog.purposes.last()))
+                }
+                override suspend fun providerModels(provider: String, refresh: Boolean, machine: String?): ProviderModels? = null
+            },
+        )
+        catalogModel.load()
+        assertTrue(catalogModel.resetOverride(pinnedChild))
+        assertEquals(false, savedDraft?.clearsRuntime)
+        assertTrue(pinnedChildOverrides(catalogModel.state.value.catalog?.purposes.orEmpty()).isEmpty())
+    }
 }

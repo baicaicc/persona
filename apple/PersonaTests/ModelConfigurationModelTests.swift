@@ -491,4 +491,42 @@ struct ModelConfigurationModelTests {
         let summary = page.modelSummary(detail.purpose)
         #expect(summary.contains("GPT-6.2 Sol (gpt-6.2-sol)"))
     }
+
+    @Test func childOverrideDetectionOverviewAndResetPreserveRuntime() async throws {
+        let runtimeOnlyChild = #"{"id":"assistant.main","category_id":"assistant","parent":"assistant","name":"Main Chat","group":"Default","kind":"launcher","override":{"runtime":"agentsdk"},"effective":{"provider":"launcher.codex","model":"gpt-6.2-sol","runtime":"agentsdk"},"revision":3,"fields":["provider","model","effort","runtime"]}"#
+        let pinnedChild = #"{"id":"lark.agent","category_id":"agent.new","parent":"agent.new","name":"飞书 /agent","group":"Agents","kind":"launcher","override":{"model":"custom-model","runtime":"agentsdk"},"effective":{"provider":"launcher.strong","model":"custom-model","effort":"medium","runtime":"agentsdk"},"revision":7,"fields":["provider","model","effort","runtime"]}"#
+        let catalogBefore = #"{"purposes":[\#(runtimeOnlyChild),\#(Self.purpose),\#(pinnedChild)],"providers":\#(Self.providers)}"#
+        let catalogAfter = #"{"purposes":[\#(runtimeOnlyChild),\#(Self.purpose),\#(Self.lark)],"providers":\#(Self.providers)}"#
+
+        let hub = FakeHub()
+        var currentCatalog = catalogBefore
+        hub.on("GET", "/api/v1/model-config") { _ in Data(currentCatalog.utf8) }
+        var sentPatch: [String: Any] = [:]
+        hub.on("PATCH", "/api/v1/model-config/purposes/lark.agent") { req in
+            sentPatch = try self.decodeJSON(try #require(req.body))
+            currentCatalog = catalogAfter
+            return Data(Self.larkDetail.utf8)
+        }
+
+        let page = make(hub)
+        await page.load()
+
+        let mainItem = try #require(page.purposes.first { $0.id == "assistant.main" })
+        let larkItem = try #require(page.purposes.first { $0.id == "lark.agent" })
+        #expect(!ModelConfigurationModel.hasChildOverride(mainItem))
+        #expect(ModelConfigurationModel.hasChildOverride(larkItem))
+        #expect(page.pinnedChildOverrides.map(\.id) == ["lark.agent"])
+        #expect(page.effectiveOverviewItems.map(\.slot) == [.mainChat, .scheduled, .newAgent, .background])
+
+        #expect(await page.resetPurposeOverride(larkItem))
+        #expect(sentPatch["provider"] is NSNull)
+        #expect(sentPatch["model"] is NSNull)
+        #expect(sentPatch["effort"] is NSNull)
+        #expect(sentPatch["runtime"] == nil)
+        #expect(page.pinnedChildOverrides.isEmpty)
+    }
+
+    private func decodeJSON(_ data: Data) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
 }

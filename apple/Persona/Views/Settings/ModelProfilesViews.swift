@@ -10,39 +10,71 @@ struct ModelProfileSheetRoute: Hashable, Identifiable {
 struct ModelProfilesSection: View {
     var profiles: ModelProfilesModel
     var onSelect: (ModelProfile) -> Void
+    var onCreate: (() -> Void)? = nil
+    var onDeactivate: (() -> Void)? = nil
     var onRollback: () -> Void
     var onRetry: () -> Void
 
     var body: some View {
         if let catalog = profiles.catalog {
-            if !catalog.profiles.isEmpty || catalog.rollback != nil {
-                Section {
-                    ForEach(catalog.profiles) { profile in
-                        Button {
-                            profiles.clearErrors()
-                            onSelect(profile)
-                        } label: {
-                            profileRow(profile)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(profiles.busy)
-                        .accessibilityIdentifier("model-profile-row-\(profile.id)")
+            Section {
+                ForEach(catalog.profiles) { profile in
+                    Button {
+                        profiles.clearErrors()
+                        onSelect(profile)
+                    } label: {
+                        profileRow(profile)
                     }
-                    if let undo = catalog.rollback {
-                        rollbackRow(undo, profiles: catalog.profiles)
-                    }
-                    if let error = profiles.actionError {
-                        Label(error, systemImage: Theme.Icon.error)
-                            .font(Theme.Font.label)
-                            .foregroundStyle(Theme.danger)
-                            .accessibilityIdentifier("model-profiles-action-error")
-                    }
-                } header: {
-                    Text("Model Profiles")
-                } footer: {
-                    Text(sectionFooter(catalog))
-                        .font(Theme.Font.caption)
+                    .buttonStyle(.plain)
+                    .disabled(profiles.busy)
+                    .accessibilityIdentifier("model-profile-row-\(profile.id)")
                 }
+                if let undo = catalog.rollback {
+                    rollbackRow(undo, profiles: catalog.profiles)
+                }
+                if profiles.activeProfile != nil, let onDeactivate {
+                    Button {
+                        profiles.clearErrors()
+                        onDeactivate()
+                    } label: {
+                        Label {
+                            if profiles.busyAction == .deactivate {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("Turn Off Active Scheme [Model Profiles]").buttonLabelLine()
+                            }
+                        } icon: {
+                            ThemedIcon(Theme.Icon.stopLoop)
+                        }
+                    }
+                    .disabled(profiles.busy)
+                    .accessibilityIdentifier("model-profile-deactivate")
+                }
+                if catalog.profiles.count < ModelProfileRules.maxProfiles, let onCreate {
+                    Button {
+                        profiles.clearErrors()
+                        onCreate()
+                    } label: {
+                        Label {
+                            Text("New Scheme [Model Profiles]").buttonLabelLine()
+                        } icon: {
+                            ThemedIcon(Theme.Icon.add)
+                        }
+                    }
+                    .disabled(profiles.busy)
+                    .accessibilityIdentifier("model-profile-new-button")
+                }
+                if let error = profiles.actionError {
+                    Label(error, systemImage: Theme.Icon.error)
+                        .font(Theme.Font.label)
+                        .foregroundStyle(Theme.danger)
+                        .accessibilityIdentifier("model-profiles-action-error")
+                }
+            } header: {
+                Text("Model Profiles")
+            } footer: {
+                Text(sectionFooter(catalog))
+                    .font(Theme.Font.caption)
             }
         } else if !profiles.unsupported, let error = profiles.error {
             Section {
@@ -145,6 +177,7 @@ struct ModelProfileSheet: View {
     var profiles: ModelProfilesModel
     var purposes: [ModelPurpose]
     var providers: [ModelProvider]
+    var pinnedOverrides: [ModelPurpose] = []
     var onChanged: () async -> Void
     var onClose: () -> Void
 
@@ -173,6 +206,8 @@ struct ModelProfileSheet: View {
                         },
                         onRequestApply: { requestApply(profile) },
                         onCapture: { Task { await captureFromDetail(profile) } },
+                        onDeactivate: { Task { await deactivateFromDetail() } },
+                        onDelete: { Task { await deleteFromDetail(profile) } },
                         onReload: { Task { await reloadCatalog() } }
                     )
                     .pageToolbar {
@@ -189,6 +224,7 @@ struct ModelProfileSheet: View {
                                 profiles: profiles,
                                 purposes: purposes,
                                 providers: providers,
+                                pinnedOverrides: pinnedOverrides,
                                 onCaptureActiveAndApply: { active in
                                     Task { await captureActiveAndApply(active: active, target: current) }
                                 },
@@ -213,6 +249,7 @@ struct ModelProfileSheet: View {
                                 purposes: purposes,
                                 providers: providers,
                                 onSave: { input in Task { await saveEdit(current, input: input) } },
+                                onSaveAndApply: { input in Task { await saveAndApplyEdit(current, input: input) } },
                                 onCapture: { Task { await captureFromEditor(current) } },
                                 onReload: { Task { await reloadForEdit() } }
                             )
@@ -317,6 +354,51 @@ struct ModelProfileSheet: View {
         }
     }
 
+    private func saveAndApplyEdit(_ profile: ModelProfile, input: ModelProfileSaveInput) async {
+        switch await profiles.saveAndApply(id: profile.id, input: input) {
+        case .applied:
+            Haptics.success()
+            let appliedName = profiles.profile(id: profile.id)?.displayName ?? input.name
+            app.toast = Toast(String(localized: "Saved and applied \(appliedName) [Model Profiles]"), style: .success)
+            confirmingApply = false
+            editing = false
+            await onChanged()
+            onClose()
+        case .applyFailedAfterSave:
+            Haptics.error()
+            editRevision = profiles.catalog?.revision ?? editRevision
+            await onChanged()
+        case .saveFailed:
+            Haptics.error()
+        }
+    }
+
+    private func deactivateFromDetail() async {
+        if await profiles.deactivate() {
+            Haptics.success()
+            app.toast = Toast(String(localized: "Active scheme turned off. Live model settings unchanged."), style: .success)
+            confirmingApply = false
+            editing = false
+            await onChanged()
+            onClose()
+        } else {
+            Haptics.error()
+        }
+    }
+
+    private func deleteFromDetail(_ profile: ModelProfile) async {
+        if await profiles.delete(id: profile.id) {
+            Haptics.success()
+            app.toast = Toast(String(localized: "Deleted scheme \(profile.displayName) [Model Profiles]"), style: .success)
+            confirmingApply = false
+            editing = false
+            await onChanged()
+            onClose()
+        } else {
+            Haptics.error()
+        }
+    }
+
     private func reloadCatalog() async {
         profiles.clearErrors()
         _ = await profiles.load()
@@ -376,7 +458,11 @@ struct ModelProfileDetailView: View {
     var onEdit: () -> Void
     var onRequestApply: () -> Void
     var onCapture: () -> Void
+    var onDeactivate: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
     var onReload: () -> Void
+
+    @State private var confirmingDelete = false
 
     var body: some View {
         let describedChanges = profile.changes.map {
@@ -532,6 +618,17 @@ struct ModelProfileDetailView: View {
         .detailTitle(profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: Theme.Space.flush) { detailFooter }
+        .alert(String(localized: "Delete \(profile.displayName)? [Model Profiles]"), isPresented: $confirmingDelete) {
+            Button(String(localized: "Delete [Model Profiles]"), role: .destructive) {
+                onDelete?()
+            }
+            .accessibilityIdentifier("model-profile-delete-confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(profile.active
+                 ? String(localized: "This will permanently remove the active scheme \(profile.displayName) and turn off its Agent presets. Your current live model settings will stay unchanged.")
+                 : String(localized: "This will permanently remove the saved scheme \(profile.displayName). Your current live model settings will stay unchanged."))
+        }
     }
 
     private var detailFooter: some View {
@@ -568,6 +665,42 @@ struct ModelProfileDetailView: View {
                 .disabled(profiles.busy)
                 .accessibilityIdentifier("model-profile-apply-button")
             }
+            if (profile.active && onDeactivate != nil) || onDelete != nil {
+                StackingButtonRow(spacing: Theme.Space.s, stackedSpacing: Theme.Space.s) {
+                    if profile.active, let onDeactivate {
+                        Button(action: onDeactivate) {
+                            Group {
+                                if profiles.busyAction == .deactivate {
+                                    ProgressView()
+                                } else {
+                                    Text("Turn Off Scheme [Model Profiles]").buttonLabelLine()
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .themedButton()
+                        .disabled(profiles.busy)
+                        .accessibilityIdentifier("model-profile-detail-deactivate")
+                    }
+                    if onDelete != nil {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Group {
+                                if profiles.busyAction == .delete {
+                                    ProgressView()
+                                } else {
+                                    Text("Delete [Model Profiles]").buttonLabelLine()
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .themedButton()
+                        .disabled(profiles.busy)
+                        .accessibilityIdentifier("model-profile-detail-delete")
+                    }
+                }
+            }
         }
         .padding(.horizontal, Theme.Space.page)
         .padding(.vertical, Theme.Space.s)
@@ -585,6 +718,7 @@ struct ModelProfileApplyConfirmView: View {
     var profiles: ModelProfilesModel
     var purposes: [ModelPurpose]
     var providers: [ModelProvider]
+    var pinnedOverrides: [ModelPurpose] = []
     var onCaptureActiveAndApply: (ModelProfile) -> Void
     var onApplyDirect: () -> Void
     var onCaptureCurrent: () -> Void
@@ -658,6 +792,16 @@ struct ModelProfileApplyConfirmView: View {
                             .font(Theme.Font.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+            }
+
+            if !pinnedOverrides.isEmpty {
+                Section {
+                    Text(String(localized: "Separately pinned (unchanged on switch): \(pinnedOverrides.map(\.name).joined(separator: " · "))"))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("model-profile-apply-pinned-notice")
                 }
             }
         }
@@ -775,6 +919,7 @@ struct ModelProfileEditorView: View {
     var purposes: [ModelPurpose]
     var providers: [ModelProvider]
     var onSave: (ModelProfileSaveInput) -> Void
+    var onSaveAndApply: ((ModelProfileSaveInput) -> Void)? = nil
     var onCapture: () -> Void
     var onReload: () -> Void
 
@@ -1163,22 +1308,58 @@ struct ModelProfileEditorView: View {
                 )
             }
 
-            Button {
-                guard canSave else { return }
-                onSave(ModelProfilesLogic.draftToSaveInput(draft, revision: revision))
-            } label: {
-                Group {
-                    if profiles.busyAction == .save {
-                        ProgressView()
-                    } else {
-                        Text("Save").buttonLabelLine()
+            if profile.active, let onSaveAndApply {
+                Button {
+                    guard canSave else { return }
+                    onSaveAndApply(ModelProfilesLogic.draftToSaveInput(draft, revision: revision))
+                } label: {
+                    Group {
+                        if profiles.busyAction == .saveAndApply {
+                            ProgressView()
+                        } else {
+                            Text("Save & Apply").buttonLabelLine()
+                        }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .themedButton(prominent: true)
+                .disabled(!canSave)
+                .accessibilityIdentifier("model-profile-save-and-apply-button")
+
+                Button {
+                    guard canSave else { return }
+                    onSave(ModelProfilesLogic.draftToSaveInput(draft, revision: revision))
+                } label: {
+                    Group {
+                        if profiles.busyAction == .save {
+                            ProgressView()
+                        } else {
+                            Text("Save Template Only [Model Profiles]").buttonLabelLine()
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .themedButton()
+                .disabled(!canSave)
+                .accessibilityIdentifier("model-profile-save-button")
+            } else {
+                Button {
+                    guard canSave else { return }
+                    onSave(ModelProfilesLogic.draftToSaveInput(draft, revision: revision))
+                } label: {
+                    Group {
+                        if profiles.busyAction == .save {
+                            ProgressView()
+                        } else {
+                            Text("Save").buttonLabelLine()
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .themedButton(prominent: true)
+                .disabled(!canSave)
+                .accessibilityIdentifier("model-profile-save-button")
             }
-            .themedButton(prominent: true)
-            .disabled(!canSave)
-            .accessibilityIdentifier("model-profile-save-button")
         }
         .padding(.horizontal, Theme.Space.page)
         .padding(.vertical, Theme.Space.s)
@@ -1343,5 +1524,124 @@ struct ModelProfileEditorView: View {
                 }
             }
         }
+    }
+}
+
+/// Sheet for creating a new saved model scheme from the hub's current configuration.
+struct CreateModelProfileSheet: View {
+    var profiles: ModelProfilesModel
+    var onCreated: () async -> Void
+    var onClose: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @State private var name = ""
+    @State private var profileID = ""
+    @State private var idTouched = false
+    @State private var description = ""
+
+    private var existingIDs: [String] { profiles.catalog?.profiles.map(\.id) ?? [] }
+
+    var body: some View {
+        let validation = ModelProfilesLogic.validateNewProfile(
+            name: name,
+            id: profileID,
+            description: description,
+            existingIDs: existingIDs
+        )
+        NavigationStack {
+            SettingsForm {
+                Section {
+                    Text("Saves your current model configuration into a new scheme that you can refine and switch to anytime.")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Section {
+                    TextField(String(localized: "Scheme name [Model Profiles]"), text: $name)
+                        .disabled(profiles.busy)
+                        .onChange(of: name) { _, newValue in
+                            if !idTouched {
+                                profileID = ModelProfilesLogic.suggestProfileID(from: newValue, existingIDs: existingIDs)
+                            }
+                        }
+                        .accessibilityIdentifier("create-profile-name-field")
+                    if let nameError = validation.nameError, !name.isEmpty {
+                        Text(nameError).font(Theme.Font.caption).foregroundStyle(Theme.danger)
+                    }
+                    TextField(String(localized: "Scheme ID [Model Profiles]"), text: $profileID)
+                        .font(Theme.Font.body.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .disabled(profiles.busy)
+                        .onChange(of: profileID) { _, newValue in
+                            let suggested = ModelProfilesLogic.suggestProfileID(from: name, existingIDs: existingIDs)
+                            if newValue != suggested { idTouched = true }
+                        }
+                        .accessibilityIdentifier("create-profile-id-field")
+                    if let idError = validation.idError, (!profileID.isEmpty || !name.isEmpty) {
+                        Text(idError).font(Theme.Font.caption).foregroundStyle(Theme.danger)
+                    }
+                    TextField(String(localized: "Description [Model Profiles]"), text: $description)
+                        .disabled(profiles.busy)
+                        .accessibilityIdentifier("create-profile-description-field")
+                    if let descError = validation.descriptionError {
+                        Text(descError).font(Theme.Font.caption).foregroundStyle(Theme.danger)
+                    }
+                }
+            }
+            .themedPage()
+            .detailTitle(String(localized: "New Scheme [Model Profiles]"))
+            .navigationBarTitleDisplayMode(.inline)
+            .pageToolbar {
+                SheetClose(disabled: profiles.busy) {
+                    profiles.clearErrors()
+                    onClose()
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: Theme.Space.flush) {
+                VStack(spacing: Theme.Space.s) {
+                    if let error = profiles.displayedError {
+                        ProfileFooterErrorBanner(
+                            error: error,
+                            conflict: profiles.conflict,
+                            reloadTitle: String(localized: "Reload [Lark Chat Pins View 7bdd5c]"),
+                            busy: profiles.busy,
+                            errorID: "create-profile-error",
+                            onReload: { Task { _ = await profiles.load() } }
+                        )
+                    }
+                    Button {
+                        Task {
+                            guard validation.ok else { return }
+                            if await profiles.create(id: validation.id, name: validation.name, description: validation.description) {
+                                Haptics.success()
+                                app.toast = Toast(String(localized: "Created scheme \(validation.name) [Model Profiles]"), style: .success)
+                                await onCreated()
+                                onClose()
+                            } else {
+                                Haptics.error()
+                            }
+                        }
+                    } label: {
+                        Group {
+                            if profiles.busyAction == .create {
+                                ProgressView()
+                            } else {
+                                Text("Create Scheme [Model Profiles]").buttonLabelLine()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .themedButton(prominent: true)
+                    .disabled(profiles.busy || !validation.ok)
+                    .accessibilityIdentifier("create-profile-submit-button")
+                }
+                .padding(.horizontal, Theme.Space.page)
+                .padding(.vertical, Theme.Space.s)
+                .background(Theme.groupedPage)
+                .overlay(alignment: .top) { Divider() }
+            }
+        }
+        .interactiveDismissDisabled(profiles.busy)
     }
 }

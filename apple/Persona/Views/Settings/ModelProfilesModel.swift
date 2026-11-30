@@ -14,10 +14,29 @@ nonisolated enum ModelProfileRules {
     static let validPermissionModes: Set<String> = Set(permissionModes)
 
     static let maxTiers = 12
+    static let maxProfiles = 20
+    static let maxProfileID = 32
     static let maxName = 40
     static let maxDescription = 300
     static let maxTierDescription = 100
     static let maxValueBytes = 200
+    static let reservedProfileIDs: Set<String> = ["rollback"]
+    static let autoAvoidProfileIDs: Set<String> = ["rollback", "deactivate"]
+
+    /// Matches `^[a-z0-9][a-z0-9_-]{0,31}$` and excludes reserved route IDs (`rollback`).
+    static func isValidProfileID(_ id: String) -> Bool {
+        guard !reservedProfileIDs.contains(id) else { return false }
+        let bytes = Array(id.utf8)
+        guard !bytes.isEmpty, bytes.count <= maxProfileID else { return false }
+        let first = bytes[0]
+        guard (first >= UInt8(ascii: "a") && first <= UInt8(ascii: "z"))
+            || (first >= UInt8(ascii: "0") && first <= UInt8(ascii: "9")) else { return false }
+        return bytes.dropFirst().allSatisfy { b in
+            (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z"))
+                || (b >= UInt8(ascii: "0") && b <= UInt8(ascii: "9"))
+                || b == UInt8(ascii: "_") || b == UInt8(ascii: "-")
+        }
+    }
 
     /// Matches `^[a-z][a-z0-9_-]{0,23}$` without runtime regex compilation.
     static func isValidTierName(_ name: String) -> Bool {
@@ -448,17 +467,95 @@ nonisolated enum ModelProfilesLogic {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
     }
+
+    static func suggestProfileID(from name: String, existingIDs: [String]) -> String {
+        let taken = Set(existingIDs).union(ModelProfileRules.autoAvoidProfileIDs)
+        var cleaned = ""
+        var prevHyphen = false
+        for scalar in name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().unicodeScalars {
+            let v = scalar.value
+            let isAlnum = (v >= 0x61 && v <= 0x7A) || (v >= 0x30 && v <= 0x39)
+            let isUnderscore = v == 0x5F
+            if isAlnum || isUnderscore {
+                cleaned.unicodeScalars.append(scalar)
+                prevHyphen = false
+            } else if !prevHyphen && !cleaned.isEmpty {
+                cleaned.append("-")
+                prevHyphen = true
+            }
+        }
+        while cleaned.last == "-" || cleaned.last == "_" {
+            cleaned.removeLast()
+        }
+        let base = String(cleaned.prefix(ModelProfileRules.maxProfileID))
+        if !base.isEmpty, ModelProfileRules.isValidProfileID(base), !taken.contains(base) {
+            return base
+        }
+        let stem = base.isEmpty ? "profile" : base
+        let start = base.isEmpty ? 1 : 2
+        for index in start..<1000 {
+            let suffix = "-\(index)"
+            let prefixLen = max(1, ModelProfileRules.maxProfileID - suffix.count)
+            let candidate = "\(String(stem.prefix(prefixLen)))\(suffix)"
+            if ModelProfileRules.isValidProfileID(candidate), !taken.contains(candidate) {
+                return candidate
+            }
+        }
+        return "profile-new"
+    }
+
+    struct NewProfileValidation: Equatable, Sendable {
+        var ok: Bool
+        var id = ""
+        var name = ""
+        var description = ""
+        var nameError: String? = nil
+        var idError: String? = nil
+        var descriptionError: String? = nil
+    }
+
+    static func validateNewProfile(name rawName: String, id rawID: String, description rawDescription: String,
+                                   existingIDs: [String]) -> NewProfileValidation {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = rawDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var nameError: String?
+        var idError: String?
+        var descriptionError: String?
+
+        if name.isEmpty || name.unicodeScalars.count > ModelProfileRules.maxName
+            || name.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) {
+            nameError = String(localized: "Scheme name is required and must be at most \(ModelProfileRules.maxName) characters.")
+        }
+        if !ModelProfileRules.isValidProfileID(id) {
+            idError = String(localized: "ID must start with a lowercase letter or digit and use only a-z, 0-9, _ or - (max 32 chars).")
+        } else if existingIDs.contains(id) {
+            idError = String(localized: "A scheme with ID “\(id)” already exists.")
+        }
+        if description.unicodeScalars.count > ModelProfileRules.maxDescription || description.contains("\0") {
+            descriptionError = String(localized: "Description must be at most \(ModelProfileRules.maxDescription) characters.")
+        }
+
+        let ok = nameError == nil && idError == nil && descriptionError == nil
+        return NewProfileValidation(ok: ok, id: id, name: name, description: description,
+                                    nameError: nameError, idError: idError, descriptionError: descriptionError)
+    }
 }
 
-/// Manages `GET/PUT /api/v1/model-profiles`, apply, rollback, live capture (`capture: true`), and
-/// capture-active-before-apply flows for Settings › Models.
+/// Manages `GET/PUT/DELETE /api/v1/model-profiles`, apply, deactivate, rollback, live capture (`capture: true`), and
+/// capture-active-before-apply / save-and-apply flows for Settings › Models.
 @Observable final class ModelProfilesModel {
     enum BusyAction: Equatable, Sendable {
-        case apply, rollback, save, capture, captureAndApply
+        case apply, rollback, save, saveAndApply, capture, captureAndApply, create, deactivate, delete
     }
 
     enum CaptureAndApplyResult: Equatable, Sendable {
         case applied, captureFailed, applyFailedAfterCapture
+    }
+
+    enum SaveAndApplyResult: Equatable, Sendable {
+        case applied, saveFailed, applyFailedAfterSave
     }
 
     struct Deps {
@@ -691,6 +788,154 @@ nonisolated enum ModelProfilesLogic {
             actionError = String(localized: "Saved current configuration into \(active.displayName), but applying failed: \(reason)")
             await deps.updated()
             return .applyFailedAfterCapture
+        }
+    }
+
+    /// Saves `input` into `id` and immediately applies it so edits to the active scheme take effect in one action.
+    func saveAndApply(id: String, input: ModelProfileSaveInput) async -> SaveAndApplyResult {
+        guard !busy else { return .saveFailed }
+        busyAction = .saveAndApply
+        actionError = nil
+        conflict = false
+        defer { busyAction = nil }
+        let api: APIClient
+        do {
+            api = try resolveAPI()
+        } catch {
+            actionError = Self.errorMessage(error)
+            return .saveFailed
+        }
+        do {
+            switch try await api.saveModelProfile(id, input: input) {
+            case .conflict:
+                conflict = true
+                actionError = String(localized: "Profiles were changed elsewhere. Your edits are kept; reload to review the latest version before saving.")
+                return .saveFailed
+            case .saved(let saved):
+                catalog = saved
+                unsupported = false
+                error = nil
+                actionError = nil
+                conflict = false
+                syncKey += 1
+            }
+        } catch {
+            actionError = Self.errorMessage(error)
+            return .saveFailed
+        }
+        do {
+            let applied = try await api.applyModelProfile(id)
+            catalog = applied
+            unsupported = false
+            error = nil
+            actionError = nil
+            conflict = false
+            await deps.updated()
+            return .applied
+        } catch {
+            let reason = Self.errorMessage(error)
+            actionError = String(localized: "Saved changes, but applying failed: \(reason)")
+            await deps.updated()
+            return .applyFailedAfterSave
+        }
+    }
+
+    /// Creates a new scheme by capturing current live settings under `id`.
+    func create(id: String, name: String, description: String) async -> Bool {
+        guard !busy else { return false }
+        busyAction = .create
+        actionError = nil
+        conflict = false
+        defer { busyAction = nil }
+        let rev = catalog?.revision ?? 0
+        let input = ModelProfileSaveInput.capture(
+            revision: rev,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        do {
+            let api = try resolveAPI()
+            switch try await api.saveModelProfile(id, input: input) {
+            case .saved(let updated):
+                catalog = updated
+                unsupported = false
+                error = nil
+                actionError = nil
+                conflict = false
+                syncKey += 1
+                await deps.updated()
+                return true
+            case .conflict:
+                conflict = true
+                actionError = String(localized: "Profiles were changed elsewhere. Your edits are kept; reload to review the latest version before saving.")
+                return false
+            }
+        } catch {
+            actionError = Self.errorMessage(error)
+            return false
+        }
+    }
+
+    /// Turns off the active scheme without altering live model settings.
+    func deactivate() async -> Bool {
+        guard !busy else { return false }
+        busyAction = .deactivate
+        actionError = nil
+        conflict = false
+        defer { busyAction = nil }
+        do {
+            let api = try resolveAPI()
+            let updated = try await api.deactivateModelProfile()
+            catalog = updated
+            unsupported = false
+            error = nil
+            actionError = nil
+            conflict = false
+            syncKey += 1
+            await deps.updated()
+            return true
+        } catch {
+            if let apiErr = error as? APIError, apiErr.status == 404 || apiErr.status == 405 {
+                actionError = String(localized: "This hub does not support turning off the active scheme yet. Update the hub and try again.")
+            } else {
+                actionError = Self.errorMessage(error)
+            }
+            return false
+        }
+    }
+
+    /// Deletes a saved scheme permanently without altering live model settings.
+    func delete(id: String, revision: Int64? = nil) async -> Bool {
+        guard !busy else { return false }
+        busyAction = .delete
+        actionError = nil
+        conflict = false
+        defer { busyAction = nil }
+        let rev = revision ?? catalog?.revision
+        do {
+            let api = try resolveAPI()
+            switch try await api.deleteModelProfile(id, revision: rev) {
+            case .saved(let updated):
+                catalog = updated
+                unsupported = false
+                error = nil
+                actionError = nil
+                conflict = false
+                syncKey += 1
+                await deps.updated()
+                return true
+            case .conflict:
+                conflict = true
+                actionError = String(localized: "Schemes were changed elsewhere. Reloaded the latest list — review and try deleting again.")
+                return false
+            }
+        } catch {
+            if let apiErr = error as? APIError, apiErr.status == 404 || apiErr.status == 405 {
+                actionError = String(localized: "This hub does not support deleting this scheme yet. Update the hub and try again.")
+            } else {
+                actionError = Self.errorMessage(error)
+            }
+            return false
         }
     }
 
