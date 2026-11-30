@@ -638,7 +638,7 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
 // The workspace's name a step under the machine's and in the rows' colour, bold as the phone's headline; its states are
 // the counts on the right (no mark before the name), the chevron at the end; its rows sit right under it, not indented:
 // the size, the weight and the room above say the level. `muted`: a quiet group's title (Idle spaces) in grey.
-function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean }) {
+function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
   const mutes = useStore((st) => st.mutes);
   const [folded, toggle] = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
   return (
@@ -648,7 +648,7 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
           {title}
         </button>
         {right(folded)}
-        <FoldChevron folded={folded} toggle={toggle} />
+        <FoldChevron folded={folded} toggle={toggle} givesWay={menuButton} />
       </div>
       <Collapse open={!folded} sidebarFold>
         <div className="flex flex-col gap-px" inert={folded || undefined}>{children}</div>
@@ -657,10 +657,11 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
   );
 }
 
-/** A group heading's fold chevron at its end (the title itself folds too): down open, right folded. */
-function FoldChevron({ folded, toggle }: { folded: boolean; toggle: () => void }) {
+/** A group heading's fold chevron at its end (the title itself folds too): down open, right folded. `givesWay`: the
+ *  heading's ⋯ sits in this place, so the chevron hides while the ⋯ shows (hover, its focus, always on touch). */
+function FoldChevron({ folded, toggle, givesWay }: { folded: boolean; toggle: () => void; givesWay?: boolean }) {
   return (
-    <button type="button" tabIndex={-1} aria-hidden onClick={toggle} className="relative z-10 flex size-5 shrink-0 items-center justify-center text-ink-3 hover:text-ink-2">
+    <button type="button" tabIndex={-1} aria-hidden onClick={toggle} className={cx("relative z-10 flex size-5 shrink-0 items-center justify-center text-ink-3 hover:text-ink-2", givesWay && MENU_HIDES, givesWay && "[@media(hover:none)]:hidden")}>
       <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
     </button>
   );
@@ -677,15 +678,16 @@ function WorkspaceBlock({ sp, online, shellsBySpace, ...p }: { sp: HerdrSpace; o
       holdsExtra={holdsSpaceShells(sp, shellsBySpace, p.activeKey)}
       state={sp.state}
       onMenu={(at, el, fold) => p.onSpaceMenu(sp, el, at, fold)}
+      menuButton
       title={<><span className="min-w-0 truncate">{sp.name}</span><SpaceMarks pinned={sp.pinned} muted={isSpaceMuted(sp, p.mutes)} /></>}
       right={(folded) => (
         <>
-          <span className={cx("flex shrink-0 items-center gap-1", MENU_STEP_ASIDE)}>
+          <span className="flex shrink-0 items-center gap-1">
             <SpaceTodoTag sp={sp} onNavigate={p.onNavigate} />
             {sp.children.length > 0 && <ChildSummary counts={sp.childStates} />}
-            <span className={MENU_HIDES}>
-              {/* its states, as the machine's heading has them; a workspace where nothing wants a look says its count of
-                  agents (a tab with several agents is one row, #2320) */}
+            <span>
+              {/* its states, as the machine's heading has them, staying while the ⋯ shows (it takes the chevron's place);
+                  a workspace where nothing wants a look says its count of agents (a tab with several agents is one row, #2320) */}
               {hasFoldedCounts(foldedCounts(sp.tree)) ? <SessionTally sessions={sp.tree} folded={folded} /> : tabs > 0 && !sp.children.length && (
                 <span title={t("sidebar.space_tally", { count: sp.sessions.length, tabs })} className="inline-block min-w-4 text-right text-[10.5px] text-ink-3 tabular-nums">{sp.sessions.length}<span className="sr-only"> {t("sidebar.agent_suffix", { count: sp.sessions.length })}</span></span>
               )}
