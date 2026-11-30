@@ -383,7 +383,7 @@ function sameProps<P extends { to: Route | null }>(a: P, b: P): boolean {
   return keys.every((key) => (key === "to" ? (a.to && b.to ? routePath(a.to) === routePath(b.to) : a.to === b.to) : Object.is(a[key], b[key])));
 }
 
-export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false }: SessionRowProps) {
+export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, hint, hintFull, host, showState = true, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
   // its side sessions' part from their rows when an open chat holds them (#7944): a side seen here shows at once
@@ -487,6 +487,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const titleMin = prefix || (hintFull && tail) ? ROW_TITLE_MIN : "min-w-0";
   // The tab's name gives way before the session title does.
   const titleFirst = tail ? "basis-auto" : undefined;
+  const stateMark = <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} size={showState && !s.assistant ? "sm" : "md"} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} />;
   // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by, the code
   // gives way first when the row is narrow
   const after = prefix ? <span className={cx(prefixClass, "shrink-[20]")}>{prefix}</span> : null;
@@ -544,8 +545,16 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           : cx(onMenu && (active ? "pr-8" : "group-hover/row:pr-8"), onMenu && "[@media(hover:none)]:pr-11"))}
     >
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
-      {showState && !s.assistant && <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />}
-      <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} /> : <Icon name={icon} size={12} className="text-ink-3" />}</span>
+      {/* an Agent's row starts with one mark: its coding agent's, the state's dot on its top-left corner (the phone's
+          row), so the title starts a column earlier; a row without the agent's mark keeps the state in its own slot */}
+      {showState && !s.assistant ? (
+        <span className="relative flex shrink-0">
+          <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
+          <span className="absolute -top-1 -left-1.5 flex">{stateMark}</span>
+        </span>
+      ) : (
+        <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
+      )}
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
           workflow's start and end, so the mark does not fade in again */}
       {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} />}
@@ -561,7 +570,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
             </span>
           ) : (
             <span className="flex min-w-0 items-baseline gap-1.5">
-              <span className={cx("min-w-0 truncate text-[13px]", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && !usageLimitLabel(s) && "font-medium text-ink")}>
+              <span className={cx("min-w-0 truncate text-[13px]", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink", (st === "unread" && !usageLimitLabel(s) || st === "needs_you") && !active && "font-medium text-ink")}>
                 {displayTitle}
               </span>
               {after}
@@ -640,26 +649,17 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
         </span>
       ) : after ? (
         <span className={cx("flex flex-1 items-baseline gap-1.5", titleMin, titleFirst)}>
-          <span className={cx("min-w-0 truncate text-meta", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && "font-medium text-ink")}>
+          <span className={cx("min-w-0 truncate text-meta", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink", (st === "unread" || st === "needs_you") && !active && "font-medium text-ink")}>
             {displayTitle}
           </span>
           {after}
         </span>
       ) : (
-        <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && "font-medium text-ink")}>
+        <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink", (st === "unread" || st === "needs_you") && !active && "font-medium text-ink")}>
           {displayTitle}
         </span>
       )}
       {host && <span className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside)}>{host}</span>}
-      {showTodoTag && s.todo && (
-        <span
-          className={cx("flex shrink-0 items-center justify-center rounded bg-hover px-1 py-0.5 text-ink-3", aside)}
-          title={t("sidebar.todo_tag", { title: s.todo.title })}
-          aria-label={t("sidebar.todo_tag", { title: s.todo.title })}
-        >
-          <Icon name="todo" size={10} stroke={2} />
-        </span>
-      )}
       {origin && <OriginMark origin={origin} size={16} className={aside} session={s} />}
       {/* the row's ⋯ takes the end on hover: what is there steps aside instead of showing half under it */}
       {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside)}>{tail}</span>}

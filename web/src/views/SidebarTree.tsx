@@ -295,6 +295,7 @@ export function RepoMachineSection({ m, flat, machines, reg, hover, activeKey, g
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
         )}
+        <FoldChevron folded={folded} toggle={toggle} />
       </div>
       }>
       <Collapse open={!folded} sidebarFold unclipped>
@@ -582,25 +583,34 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
   const hasShells = Boolean(shells && shells.length > 0);
   const [folded, toggle] = useFolded(m.foldKey, !online, { holds: holdsRow(m.sessions, p.activeKey) || holdsShell(shells, m.machine.id, p.activeKey) });
   const name = machineWithHub(m.machine.id, p.machines);
+  // a workspace where nothing goes on (every agent quiet, not pinned, no shell) is listed under Idle spaces
+  const mutes = useStore((st) => st.mutes);
+  const heldOrder = useHeldSeenOrder();
+  const { busy, quiet } = useMemo(() => {
+    const isIdle = (sp: HerdrSpace) => !sp.pinned && sp.tree.length > 0 && !matched.get(sp.key)?.length && sp.tree.every((x) => isQuiet(x, mutes, heldOrder));
+    return { busy: m.spaces.filter((sp) => !isIdle(sp)), quiet: m.spaces.filter(isIdle) };
+  }, [m.spaces, matched, mutes, heldOrder]);
   return (
-    <SidebarGroup className="mt-3" heading={
-      <div className="group/sec flex items-center gap-1 px-2 pb-0.5 [@media(hover:none)]:pr-11" {...contextMenuProps((at) => p.onNodeMenu(machineNode(m.machine, { fold: { folded, toggle } }), at, name))}>
-        <button type="button" aria-expanded={!folded} onClick={toggle} className="relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left [@media(pointer:coarse)]:min-h-11">
-          <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", online ? "bg-green" : "bg-line-strong")} />
-          <span className={cx("min-w-0 truncate text-[12.5px] font-semibold", online ? "text-ink" : "text-ink-3")}>{machineWithHub(m.machine.id, p.machines)}</span>
+    // the list's top level, a size above the workspaces under it as the phone's compact list draws it: the computer's
+    // mark in a tile, its name, its states on the right and the chevron at the end; machines stand well apart
+    <SidebarGroup className="mt-5" heading={
+      <div className="group/sec flex items-center gap-2 px-2 pb-0.5 [@media(hover:none)]:pr-11" {...contextMenuProps((at) => p.onNodeMenu(machineNode(m.machine, { fold: { folded, toggle } }), at, name))}>
+        <button type="button" aria-expanded={!folded} onClick={toggle} className="relative z-10 flex min-h-8 min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-left [@media(pointer:coarse)]:min-h-11">
+          <span aria-hidden className={cx("flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-hover-2", online ? "text-ink" : "text-ink-3")}><Icon name="machine" size={12} stroke={2} /></span>
+          <span className={cx("min-w-0 truncate text-card-title font-semibold", online ? "text-ink" : "text-ink-3")}>{machineWithHub(m.machine.id, p.machines)}</span>
           <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
-          <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
         </button>
         {!online ? (
           <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
         )}
+        <FoldChevron folded={folded} toggle={toggle} />
       </div>
       }>
       <Collapse open={!folded} sidebarFold unclipped>
         <div className="flex flex-col gap-px" inert={folded || undefined}>
-          <WindowedRows items={m.spaces} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />} />
+          <WindowedRows items={busy} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />} />
           {unmatched.map((ts) => <ShellWorkspaceBlock key={`${ts.host}/${ts.id}`} mid={m.machine.id} online={online} sp={ts} {...p} />)}
           {m.other.length > 0 && (
             // "Other": the machine's agents outside any workspace (Codex threads, runtimes without spaces)
@@ -609,6 +619,15 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
             </TreeBlock>
           )}
           {!m.sessions.length && !hasShells && <p className="truncate px-3 py-1 text-[12px] text-ink-3">{online ? t("sidebar.none_running") : t("sidebar.agents_in_recent")}</p>}
+          {quiet.length > 0 && (
+            // the workspaces with nothing going on, one folded row at the machine's foot (the phone's Idle Spaces): the
+            // list reads as what needs a look; it opens by itself while it holds the open row
+            <TreeBlock foldKey={`${m.foldKey}/idle`} startFolded sessions={quiet.flatMap((sp) => sp.tree)} activeKey={p.activeKey} muted
+              title={<span className="min-w-0 truncate">{t("sidebar.idle_spaces", { count: quiet.length })}</span>}
+              right={() => <GroupCount n={quiet.reduce((n, sp) => n + sp.tree.length, 0)} label={t("sidebar.agent_count", { count: quiet.reduce((n, sp) => n + sp.tree.length, 0) })} />}>
+              {quiet.map((sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />)}
+            </TreeBlock>
+          )}
         </div>
       </Collapse>
     </SidebarGroup>
@@ -616,23 +635,34 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
 }
 
 // A workspace or "Other" in the tree: its title row folds what is under it, the fold kept by machine/space name.
-function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, state, title, right, children, onMenu }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void }) {
+// The workspace's name a step under the machine's and in the rows' colour, bold as the phone's headline; its states are
+// the counts on the right (no mark before the name), the chevron at the end; its rows sit right under it, not indented:
+// the size, the weight and the room above say the level. `muted`: a quiet group's title (Idle spaces) in grey.
+function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean }) {
   const mutes = useStore((st) => st.mutes);
-  const [folded, toggle] = useFolded(foldKey, sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes)), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
+  const [folded, toggle] = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
   return (
-    <div>
+    <div className="mt-2">
       <div className="group/sec relative flex items-center gap-1 pr-2 pl-2 [@media(hover:none)]:pr-11" {...(onMenu ? contextMenuProps((at, el) => onMenu(at, el, { folded, toggle })) : {})}>
-        <button type="button" aria-expanded={!folded} onClick={toggle} className="relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left text-[12px] text-ink-2 hover:text-ink [@media(pointer:coarse)]:min-h-11">
-          <Icon name="chevron" size={9} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
-          {state ? <StatusMark state={state} size="sm" /> : <span className="size-1.5 shrink-0" />}
+        <button type="button" aria-expanded={!folded} onClick={toggle} className={cx("relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left text-meta [@media(pointer:coarse)]:min-h-11", muted ? "font-medium text-ink-3 hover:text-ink-2" : "font-semibold text-ink")}>
           {title}
         </button>
         {right(folded)}
+        <FoldChevron folded={folded} toggle={toggle} />
       </div>
       <Collapse open={!folded} sidebarFold>
-        <div className="flex flex-col gap-px sidebar-indent" inert={folded || undefined}>{children}</div>
+        <div className="flex flex-col gap-px" inert={folded || undefined}>{children}</div>
       </Collapse>
     </div>
+  );
+}
+
+/** A group heading's fold chevron at its end (the title itself folds too): down open, right folded. */
+function FoldChevron({ folded, toggle }: { folded: boolean; toggle: () => void }) {
+  return (
+    <button type="button" tabIndex={-1} aria-hidden onClick={toggle} className="relative z-10 flex size-5 shrink-0 items-center justify-center text-ink-3 hover:text-ink-2">
+      <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
+    </button>
   );
 }
 
@@ -647,7 +677,7 @@ function WorkspaceBlock({ sp, online, shellsBySpace, ...p }: { sp: HerdrSpace; o
       holdsExtra={holdsSpaceShells(sp, shellsBySpace, p.activeKey)}
       state={sp.state}
       onMenu={(at, el, fold) => p.onSpaceMenu(sp, el, at, fold)}
-      title={<><span className="min-w-0 truncate font-medium">{sp.name}</span><SpaceMarks pinned={sp.pinned} muted={isSpaceMuted(sp, p.mutes)} /></>}
+      title={<><span className="min-w-0 truncate">{sp.name}</span><SpaceMarks pinned={sp.pinned} muted={isSpaceMuted(sp, p.mutes)} /></>}
       right={(folded) => (
         <>
           <span className={cx("flex shrink-0 items-center gap-1", MENU_STEP_ASIDE)}>
