@@ -246,6 +246,9 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   // the remembered default flag so the head does not flash a green first-letter circle before the roster arrives.
   const isDefaultAssistant = !!me && (roster ? me.id === roster.default : Boolean(me.isDefault));
   const quiet = linked && !!assistantLine && tone === "green";
+  // a page the menu holds is open (Settings, Machines…): the head is lit as the open row is, and its line names the page,
+  // so the sidebar still says where you are; what is not as usual (offline, connecting) still takes the line first
+  const openPage = pages.find((p) => p.k === activeKey);
   const headClass = "flex max-w-full items-center gap-2.5 rounded-control p-1.5 text-left";
   const headBody = (
     <>
@@ -260,6 +263,12 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
       )}
       <span className="min-w-0">
         <span className="block truncate text-[13px] leading-tight font-medium text-ink">{name}</span>
+        {quiet && openPage && (
+          <span aria-hidden data-head-page={openPage.k} className="flex items-center gap-1 truncate text-[11px] leading-tight text-ink-2">
+            <Icon name={openPage.icon} size={11} stroke={2} className="shrink-0" />
+            <span className="truncate">{openPage.label}</span>
+          </span>
+        )}
         {/* only what is not as usual (offline, connecting, an assistant away): online says nothing, its green mark says it */}
         <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && "sr-only")}>
           {/* the hub out of reach matters more than the assistant's own state: its line and dot take the place */}
@@ -285,7 +294,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
         aria-label={me ? t(othersWaiting ? "sidebar.switcher_label_waiting" : "sidebar.switcher_label", { name }) : undefined}
         aria-describedby={me ? statusId : undefined}
         data-assistant-switcher={me?.id ?? ""}
-        className={cx(headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", menu.anchor && "bg-hover")}
+        aria-current={openPage ? "page" : undefined}
+        className={cx(headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", openPage ? "bg-hover-2" : menu.anchor && "bg-hover")}
       >
         {headBody}
         {/* the menu is gone while the hub revokes this browser's token or makes an install code: the row says it is busy */}

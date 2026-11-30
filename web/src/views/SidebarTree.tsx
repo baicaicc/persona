@@ -290,11 +290,7 @@ export function RepoMachineSection({ m, flat, machines, reg, hover, activeKey, g
           <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
           <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
         </button>
-        {m.needs > 0 && !(folded && online) ? (
-          <span title={stateCount("needs_you", m.needs)} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10.5px] font-semibold text-attention tabular-nums">
-            {m.needs}<span className="sr-only"> {t("sidebar.needs_you_suffix", { count: m.needs })}</span>
-          </span>
-        ) : !online ? (
+        {!online ? (
           <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
@@ -595,11 +591,7 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
           <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
           <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
         </button>
-        {m.needs > 0 && !(folded && online) ? (
-          <span title={stateCount("needs_you", m.needs)} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10.5px] font-semibold text-attention tabular-nums">
-            {m.needs}<span className="sr-only"> {t("sidebar.needs_you_suffix", { count: m.needs })}</span>
-          </span>
-        ) : !online ? (
+        {!online ? (
           <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
@@ -662,8 +654,9 @@ function WorkspaceBlock({ sp, online, shellsBySpace, ...p }: { sp: HerdrSpace; o
             <SpaceTodoTag sp={sp} onNavigate={p.onNavigate} />
             {sp.children.length > 0 && <ChildSummary counts={sp.childStates} />}
             <span className={MENU_HIDES}>
-              {folded ? <SessionTally sessions={sp.tree} folded /> : tabs > 0 && !sp.children.length && (
-                // agents, as the machine and the quick filter count them: a tab with several agents is one row (#2320)
+              {/* its states, as the machine's heading has them; a workspace where nothing wants a look says its count of
+                  agents (a tab with several agents is one row, #2320) */}
+              {hasFoldedCounts(foldedCounts(sp.tree)) ? <SessionTally sessions={sp.tree} folded={folded} /> : tabs > 0 && !sp.children.length && (
                 <span title={t("sidebar.space_tally", { count: sp.sessions.length, tabs })} className="inline-block min-w-4 text-right text-[10.5px] text-ink-3 tabular-nums">{sp.sessions.length}<span className="sr-only"> {t("sidebar.agent_suffix", { count: sp.sessions.length })}</span></span>
               )}
             </span>
@@ -949,12 +942,13 @@ export function LooseSection({ sessions, reg, hover, activeKey, go, onRowMenu }:
   );
 }
 
-// A group's count; folded, the states that want a look instead (a mark and a count each, needs you first, #3559), so a
-// folded group doesn't hide them.
-export function SessionTally({ sessions, folded }: { sessions: Session[]; folded: boolean }) {
+// A group's states at a glance, open or folded, as the phone's group headings read: a mark and a count for each state
+// that wants a look (needs you first, #3559), then the others as a grey one; a group where none does says its count.
+export function SessionTally({ sessions }: { sessions: Session[]; folded?: boolean }) {
   const counts = foldedCounts(sessions);
-  if (folded && hasFoldedCounts(counts)) return <StateTally counts={counts} />;
-  return <GroupCount n={sessions.length} label={t("sidebar.agent_count", { count: sessions.length })} />;
+  if (!hasFoldedCounts(counts)) return <GroupCount n={sessions.length} label={t("sidebar.agent_count", { count: sessions.length })} />;
+  const rest = sessions.length - counts.needs_you - counts.working - counts.bg_waiting - counts.unread;
+  return <StateTally counts={counts} rest={rest} />;
 }
 
 /** For a row that is there but hidden (a folded tab's panes): it registers nowhere. */

@@ -1366,10 +1366,11 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     if (filter !== "all") setKept((cur) => extendKept(cur, matching));
   }, [loaded, filter, matching, visit.generation]);
   const filtered = filter !== "all" || dimActive;
-  const panesOn = useStore((s) => s.features.includes("terminal_panes"));
   const sidebarTerminals = useSidebarTerminals();
-  // Shells sit alongside Agents in their workspace. The quick filters describe Agents only.
-  const wantsShells = (panesOn || sidebarTerminals) && !chatList && filter === "all" && (shownGrouping === "machine" || shownGrouping === "space");
+  // Shells with no Agent sit alongside Agents in their workspace only when Settings › Appearance › Show terminals in
+  // sidebar is on (#14893 drew them whenever the hub had terminal panes, so a workspace of idle prompts filled the
+  // list). The quick filters describe Agents only.
+  const wantsShells = sidebarTerminals && !chatList && filter === "all" && (shownGrouping === "machine" || shownGrouping === "space");
   const { listing: panes, refresh: refreshPanes } = usePanes(machines, wantsShells);
   const visibleShellTrees = useMemo(() => {
     if (!wantsShells) return undefined;
