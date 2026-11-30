@@ -487,7 +487,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const titleMin = prefix || (hintFull && tail) ? ROW_TITLE_MIN : "min-w-0";
   // The tab's name gives way before the session title does.
   const titleFirst = tail ? "basis-auto" : undefined;
-  const stateMark = <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} size={showState && !s.assistant ? "sm" : "md"} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} />;
+  const stateMark = <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} />;
+  // an Agent's own row (not a Persona chat's): the one-line list of the phone's Compact List
+  const thin = showState && !s.assistant;
   // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by, the code
   // gives way first when the row is narrow
   const after = prefix ? <span className={cx(prefixClass, "shrink-[20]")}>{prefix}</span> : null;
@@ -545,20 +547,17 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           : cx(onMenu && (active ? "pr-8" : "group-hover/row:pr-8"), onMenu && "[@media(hover:none)]:pr-11"))}
     >
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
-      {/* an Agent's row starts with one mark: its coding agent's, the state's dot on its top-left corner (the phone's
-          row), so the title starts a column earlier; a row without the agent's mark keeps the state in its own slot */}
-      {showState && !s.assistant ? (
-        <span className="relative flex shrink-0">
-          <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
-          <span className="absolute -top-1 -left-1.5 flex">{stateMark}</span>
-        </span>
+      {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark first, the title, then the time
+          and its state's mark at the end; a row without the agent's mark keeps the state in its own slot at the start */}
+      {thin ? (
+        <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
       ) : (
         <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
       )}
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
           workflow's start and end, so the mark does not fade in again */}
       {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} />}
-      {ultra || detail.length > 0 || workflow || line || sideLine || childLine || plan || stall || undelivered ? (
+      {ultra || detail.length > 0 || stall || undelivered || !thin && (workflow || line || sideLine || childLine || plan) ? (
         <span className={cx("flex flex-1 flex-col", titleMin, titleFirst)}>
           {ultra ? (
             <span className="flex min-w-0 items-center gap-1">
@@ -576,9 +575,11 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
               {after}
             </span>
           )}
-          {line && <SecondLine line={line} draft={!!draft} />}
-          {sideLine && <SideUnreadLine sides={sidesUnread} count={sideCount} open={openSide} />}
-          {rollup && childLine && (
+          {/* one line per Agent: what it said, a question's lead, side sessions and sub-agents are in its hover card; what
+              went wrong (a stall, an undelivered message) and the details asked for in Settings still show */}
+          {!thin && line && <SecondLine line={line} draft={!!draft} />}
+          {!thin && sideLine && <SideUnreadLine sides={sidesUnread} count={sideCount} open={openSide} />}
+          {!thin && rollup && childLine && (
             <span
               data-children-line={rollup.kind}
               role={to ? "link" : undefined}
@@ -616,14 +617,14 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
               <span className="truncate tabular-nums">{undelivered.text}</span>
             </span>
           )}
-          {plan && (
+          {!thin && plan && (
             <span data-plan-line title={planLabel(s)} aria-label={planLabel(s)} className="flex h-4 min-w-0 items-center gap-1 text-[11px] leading-4 text-ink-3">
               <Icon name="list" size={10} stroke={2.2} className="shrink-0" />
               <span className="truncate tabular-nums">{plan}</span>
             </span>
           )}
           {/* one line high: a piece that does not fit wraps out of sight instead of squeezing the others */}
-          {workflow && (
+          {!thin && workflow && (
             <span data-workflow-line title={workflowTitle} aria-label={workflowTitle} className="flex h-4 min-w-0 items-center gap-1 text-[11px] leading-4 text-ai">
               <Icon name="workflow" size={10} stroke={2.2} className="shrink-0" />
               {/* its count rolls to the new one (#3434); the name and phase fade in when they change */}
@@ -668,6 +669,8 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={aside} />}
       {showState && !s.assistant && pendingCount === 0 && s.updated_at && <time dateTime={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums", aside)}>{shortTime(s.updated_at)}</time>}
       {pendingCount > 0 && <span className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums", aside)}>{pendingCount}</span>}
+      {/* the state at the very end, in one column down the list; a plain idle Agent shows none (only what is not as usual) */}
+      {thin && <span className={cx("flex size-3.5 shrink-0 items-center justify-center", aside)}>{st === "idle" && !awaiting && !finished && !leadActive && phase !== "error" ? null : stateMark}</span>}
     </RowTag>
   );
   if (!onMenu) return link;
