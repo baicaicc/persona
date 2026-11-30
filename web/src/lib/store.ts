@@ -749,6 +749,8 @@ export interface ItemsEvent {
   more_after?: boolean;
   /** Only on a replay counted back from the end (a subscribe without since_seq): whether older items exist. */
   has_more?: boolean;
+  /** Present when the payload came from a degraded durable fallback rather than a complete live read. */
+  partial?: boolean;
 }
 
 type SessionListener = {
@@ -1226,7 +1228,7 @@ function onMessage(msg: Record<string, unknown>) {
       }
       break;
     case "sessions": {
-      void refreshAgentsDisplay();
+      void refreshAgentsDisplay(true);
       const mid = msg.machine_id as string;
       sessionsChanged(mid);
       // A delta hub's list has no Codex history (the page has that from GET /sessions): keep what it already has.

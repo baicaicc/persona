@@ -325,7 +325,7 @@ sending and state stay the runtime's. When two rows name one thread, the one tha
 Codex home its rollout is. A daemon can't do this: its threads are on another computer.
 
 While the runtime's session is `offline`, another program may take the thread up (the Codex App runs it, a shared app-server has it loaded). That program's row is then listed
-as well, with the thread's sub-Agents under it, so a message from the phone goes where the thread is open. Once the runtime's session runs again, the chat is that session alone. When more than one Persona-side route reaches the session (for example, a runtime row naming `codex_thread` alongside a connected app-server instance, or two runtimes listing the same session), a node announcing `session_routes_v1` reports all candidate routes in `routes` on the session row and lists the session in `personad node doctor` (`server/internal/node/session_routes.go`, #12604).
+as well, with the thread's sub-Agents under it, so a message from the phone goes where the thread is open. Once the runtime's session runs again, the chat is that session alone. When more than one Persona-side route reaches the session (for example, a runtime row naming `codex_thread` alongside a connected app-server instance, or two runtimes listing the same session), a node announcing `session_routes_v1` reports all candidate routes in `routes` on the session row and lists the session in `personad node doctor` (`server/internal/node/session_routes.go`, #12604). When both node and devices manager announce `session_route_leases_v1`, the manager chooses the holder route (preferring an available owner pin, then a live runtime, then live/loaded evidence, then last successful Persona write, then stable order) and passes `route: {kind, id}` (plus `route_epoch` when both sides announce `session_route_fencing_v1`) on session writes; the node checks `route_epoch` (refusing stale epochs before dispatch with `stale_route` and `delivered: "none"` so the manager re-routes at most once) and strips `route` and `route_epoch` before forwarding to an external runtime or routing directly to the leased app-server/terminal (`server/internal/node/route_dispatch.go`). On the manager side, `server/internal/devices/session_lanes.go` serializes message writes FIFO per session while letting control writes (`session.interrupt`, `codex.answer`, modes/rewind/keys/rename) bypass blocked messages and draining both before lifecycle writes.
 
 ## Claiming a Codex app-server instance (optional)
 
@@ -820,10 +820,10 @@ AGY process must also use the proxy for outbound IP traffic. Other runtimes, she
 channels retain their own networking. On systems without this macOS enforcement, an explicit setting returns an error.
 
 To run an additional companion instance alongside the default `agy` companion (for example, a wrapped `agy` executable or separate configuration directory), pass a distinct `--runtime <id>` (default `agy`), and optionally `--launcher <name>` (default `<runtime>`), `--display-name <label>` (default `Antigravity`), `--prefix <prefix>` (default `<runtime>-`), and `--assistant-for <launcher>` to point a non-assistant Agent launcher at this companion in the main-chat picker. Custom runtime IDs keep `agent: "agy"` and do not cause the node's built-in `agy` companion to yield.
-Models come from authenticated `agy models` discovery and ACP session metadata. The companion discovers the catalog at
-startup and again every five minutes in the background, with backoff on sign-in timeouts (#15481). It reuses a fresh
-catalog on `models({launcher})` and refreshes on demand once the five-minute TTL has elapsed or the picker requests
-`models({launcher, refresh: true})` (`caps.models`, `launchers.models`; #15253).
+Models come from authenticated `agy models` discovery and ACP session metadata. The companion discovers the catalog once
+at startup. `models({launcher})` reuses the cache within its five-minute TTL. Discovery runs again on demand after the TTL
+expires or when the picker requests `models({launcher, refresh: true})` (`caps.models` and `launchers.models`, #15253).
+The companion leaves periodic refresh disabled because each refresh cold-starts `agy` and signs in again (#18722).
 Discovery never sends a prompt. The native settings file determines the advertised
 default. New sessions and availability checks explicitly apply that model through ACP, since ACP may ignore the
 settings file when choosing its initial model. An idle conversation resumed on a fresh ACP connection also applies

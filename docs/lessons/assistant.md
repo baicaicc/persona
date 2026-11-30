@@ -1,5 +1,8 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A terminal PR can leave the poll set at the same commit that records its new state (#18464). Save its previous state and wait evidence with that commit so a restart can still enqueue the wake. Treat the relay queue as proof of transport admission. A matching recipient transcript acknowledges the delivery.
+- A recovery reservation survives only when its delivery identity is stored before the node call (#18464). Reuse that identity after a crash and check the recipient's receipt before spending an attempt. In both owner and planned handoffs, commit the context snapshot while the predecessor still runs. Inject a PostgreSQL write failure at that boundary and verify that the stop never goes out.
+
 - A channel topic may have two routing keys during a Labs rollback (#17664). Reserve both keys at admission, use the active
   binding under the other key on a lookup miss, and refresh both known bindings after delivery. A `/new` can supply only one
   key. Clear the other bindings for the same conversation so the next message starts fresh.
@@ -611,6 +614,12 @@ For an Agent's permission without an open to-do (#16093), use the active relay q
 in the app once its hold ends. Tie the queued message to the card's current route. A queued wake can outlive its card
 or the manager that routed it, so check the route before sending and drop stale wakes even if their target stays offline.
 
+A later reviewer route brought it back (#18719): the main conversation's own Bash approval, asked while the owner was
+chatting with it, went to the background reviewer, which declines tool permissions as the owner's and had no to-do to
+`ask_escalate` to, so the card sat without buttons for a day. A route for a supervising conversation's own card has to
+ask who started the turn (`permissionTurnInput`), and a route with no way up needs a hold that returns the card to
+the app, not a park.
+
 For an internal question that outlives its manager (#17823), restore the task and its worker link before publishing
 the question in the restart fixture. The real store already has that assignment. Capture the relay while its send is
 blocked and again after the queue removal is durable. A pending card gets a fresh wake in both cases. Check the queued
@@ -1198,8 +1207,10 @@ Agent. Record uncertain delivery against that recipient so a restarted worker do
 
 ## Recovery attempts follow the checkpointed session (#18343)
 
-A to-do can have several live Agents. An automatic resume reserves the exact checkpoint before contacting its
-node. Refund a definite refusal against that same reservation. Keep the reservation when delivery is uncertain.
+A to-do can have several live Agents. An automatic resume records its delivery intent against the exact checkpoint
+before contacting the node. A definite refusal leaves the attempt budget intact. Keep the same delivery identity
+when reconciling an uncertain send after a crash. The causal trace only needs a checkpoint reader (#18464). Seed
+that reader in the trace fixture so it can still assert both recovery events without an execution store.
 
 ## Concern wake receipts follow the delivered evidence (#18343)
 

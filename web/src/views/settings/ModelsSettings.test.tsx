@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import type { ModelsPage } from "./models-pages";
+import { clearExecutionCatalogCache } from "../../lib/execution";
 import { ModelsSettings } from "./ModelsSettings";
 
 const hub = vi.hoisted(() => ({ features: [] as string[] }));
@@ -53,6 +54,7 @@ const cards = () => [...host.querySelectorAll<HTMLElement>("[data-card]")].filte
 const panels = () => [...host.querySelectorAll<HTMLElement>("[data-models-panel]")].map((el) => `${el.dataset.modelsPanel}${el.hidden ? " (hidden)" : ""}`);
 
 beforeEach(async () => {
+  clearExecutionCatalogCache();
   await initI18n("en");
   hub.features = ["execution_pools"];
   status = { pools: 200, catalog: 200 };
@@ -120,6 +122,25 @@ describe("the pages a hub has", () => {
     expect(shown()).toBe("connections");
     expect(labels()).not.toContain(t("execution.models_page_pools"));
     expect(cards()).toEqual(["providers", "channels"]);
+  });
+
+  it("offers another assistant's Pools when the hub announces them only for its default (#18442)", async () => {
+    hub.features = [];
+    const render = async () => {
+      await act(async () => {
+        root.render(<ModelsSettings requested="pools" manager="m-other" onPage={onPage} providers={<div data-card="providers" />} purpose={null} onPurpose={onPurpose} onProviders={() => {}} />);
+      });
+      await flush();
+    };
+    await render();
+    expect(shown()).toBe("pools");
+    expect(labels()).toContain(t("execution.models_page_pools"));
+    // that assistant older than pools answers 404, and the page goes as for the default's
+    status.pools = 404;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render();
+    expect(labels()).not.toContain(t("execution.models_page_pools"));
   });
 
   it("has no Computers page on a hub from before the execution catalog", async () => {

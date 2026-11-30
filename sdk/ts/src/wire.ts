@@ -6719,17 +6719,60 @@ export interface TodoEventResponsible {
 }
 
 /**
+ * The opaque workflow run identifier within source.
+ */
+export type TodoEventExternalRunID = string & { readonly __brand: "TodoEventExternalRunID" };
+/** A TodoEventExternalRunID from its raw string. */
+export function todoEventExternalRunID(raw: string): TodoEventExternalRunID {
+  return raw as TodoEventExternalRunID;
+}
+
+/**
+ * The state observed by the runner.
+ */
+export type TodoEventExternalRunStatus = "running" | "waiting" | "done" | "failed" | "cancelled";
+export const TODO_EVENT_EXTERNAL_RUN_STATUSES: readonly TodoEventExternalRunStatus[] = ["running", "waiting", "done", "failed", "cancelled"];
+
+/** A TodoEventExternalRunStatus this app does not know, kept as it came. */
+export interface UnknownTodoEventExternalRunStatus {
+  unknown: string;
+}
+
+/** A raw TodoEventExternalRunStatus: one this app knows, or UnknownTodoEventExternalRunStatus with the raw value. */
+export function parseTodoEventExternalRunStatus(raw: string): TodoEventExternalRunStatus | UnknownTodoEventExternalRunStatus {
+  const known = TODO_EVENT_EXTERNAL_RUN_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownTodoEventExternalRunStatus = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A generic external workflow run bound to the to-do: its stable source and run id, observed status, optional context
+ * and the runner's state time.
+ */
+export interface TodoEventExternalRun {
+  source: string;
+  run_id: TodoEventExternalRunID;
+  status: TodoEventExternalRunStatus;
+  summary?: string;
+  url?: string;
+  updated_at: string;
+}
+
+/**
  * event.todo.changed: a to-do was created or deleted, or its title, whether it is done (or failed to start), its
- * supervisor, the thread it is bound to, or its external responsible party changed. Changes within about a second of
- * each other are told once, as the to-do is at the end of them. title, thread, done and responsible are as after the
- * change (the last ones for a deleted to-do); thread and responsible are left out when the to-do has none, done
- * unless the to-do is done (closed, or its task failed to start). supervisor is the conversation that supervises it
- * (the main conversation or a leader, see leaders.schema.json), left out when none does; a change of supervisor (the
- * task moved to another leader) sends it too. kind is concern for something the owner raised in the main conversation
- * and wants an answer to; such a to-do is done only once its outcome was reported to the owner (an
- * event.todo.decision of source reported comes with it), never on its own; kind is left out for a to-do or a task and
- * never changes. Notes, agents and decisions changing do not send it (decisions have event.todo.decision). Read the
- * to-do again if it matters.
+ * supervisor, the thread it is bound to, its external responsible party or its external workflow run changed. Changes
+ * within about a second of each other are told once, as the to-do is at the end of them. title, thread, done,
+ * responsible and external_run are as after the change (the last ones for a deleted to-do); thread, responsible and
+ * external_run are left out when the to-do has none, done unless the to-do is done (closed, or its task failed to
+ * start). supervisor is the conversation that supervises it (the main conversation or a leader, see
+ * leaders.schema.json), left out when none does; a change of supervisor (the task moved to another leader) sends it
+ * too. kind is concern for something the owner raised in the main conversation and wants an answer to; such a to-do
+ * is done only once its outcome was reported to the owner (an event.todo.decision of source reported comes with it),
+ * never on its own; kind is left out for a to-do or a task and never changes. Notes, agents and decisions changing do
+ * not send it (decisions have event.todo.decision). Read the to-do again if it matters.
  */
 export interface TodoChangedEvent {
   id: string;
@@ -6739,6 +6782,7 @@ export interface TodoChangedEvent {
   supervisor?: string;
   kind?: string;
   responsible?: TodoEventResponsible;
+  external_run?: TodoEventExternalRun;
   what: string;
 }
 
@@ -7225,6 +7269,45 @@ export const ASSISTANT_EVENT_DELIVERIES = ["delivered", "queued", "replaced"] as
 
 export interface AssistantEventResult {
   delivery: AssistantEventDelivery;
+}
+
+/**
+ * assistant.gate_rules asks the extension for dynamic rules of one assistant command-gate contribution. The call is
+ * optional: older extensions answer unknown_method and use only their static gate file.
+ */
+export interface AssistantGateRulesParams {
+  contribution: string;
+}
+
+/**
+ * One dynamic command-gate rule, with exactly the static gate file's method/path/body/action shape and first-match
+ * semantics.
+ */
+export interface AssistantGateRule {
+  /** An HTTP method or * for every method. */
+  method: string;
+  /** A slash-separated path pattern: * matches one segment and ** matches the remainder. */
+  path: string;
+  /** Optional top-level JSON request-body fields that must match. */
+  body?: Record<string, AssistantGateRuleBodyValue>;
+  action: AssistantGateRuleAction;
+}
+
+/**
+ * One arbitrary JSON value in a dynamic gate rule's top-level request-body matcher. Opaque JSON: A gate body matcher
+ * may compare any JSON scalar, array, or object.
+ */
+export type AssistantGateRuleBodyValue = unknown;
+
+export type AssistantGateRuleAction = "allow" | "confirm" | "deny" | (string & {});
+export const ASSISTANT_GATE_RULE_ACTIONS = ["allow", "confirm", "deny"] as const;
+
+/**
+ * Dynamic rules to prepend to the static gate file's rules, after manager and per-chat user rules. An empty array is
+ * valid. Any malformed or invalid response is rejected as a whole in favor of the static rules.
+ */
+export interface AssistantGateRulesResult {
+  rules: AssistantGateRule[];
 }
 
 /**
@@ -9155,6 +9238,7 @@ export const CALLS: Record<string, Call> = {
   "assistant.memory": { from: "program", params: "AssistantMemoryParams", result: "AssistantMemoryResult" },
   "assistant.entries.list": { from: "program", params: "AssistantEntriesParams", result: "AssistantEntriesResult" },
   "assistant.event": { from: "program", params: "AssistantEventParams", result: "AssistantEventResult" },
+  "assistant.gate_rules": { from: "hub", params: "AssistantGateRulesParams", result: "AssistantGateRulesResult" },
   "event.assistant.entries.changed": { from: "hub", params: "AssistantEntriesChangedEvent", event: true },
   "assistant.data_status": { from: "program", params: "AssistantDataStatusParams", result: "AssistantDataStatusResult" },
   "machines.pair_link": { from: "program", params: "MachinesPairLinkParams", result: "MachinesPairLinkResult" },

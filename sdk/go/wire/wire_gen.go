@@ -6127,17 +6127,58 @@ type TodoEventResponsible struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
+// TodoEventExternalRunID: the opaque workflow run identifier within source.
+type TodoEventExternalRunID string
+
+// String returns the ID as it is on the wire.
+func (v TodoEventExternalRunID) String() string { return string(v) }
+
+// TodoEventExternalRunStatus: the state observed by the runner.
+// A value this side does not know keeps its raw string and is not Valid.
+type TodoEventExternalRunStatus string
+
+const (
+	TodoEventExternalRunStatusRunning   TodoEventExternalRunStatus = "running"
+	TodoEventExternalRunStatusWaiting   TodoEventExternalRunStatus = "waiting"
+	TodoEventExternalRunStatusDone      TodoEventExternalRunStatus = "done"
+	TodoEventExternalRunStatusFailed    TodoEventExternalRunStatus = "failed"
+	TodoEventExternalRunStatusCancelled TodoEventExternalRunStatus = "cancelled"
+)
+
+// TodoEventExternalRunStatuses are the values of TodoEventExternalRunStatus, in order.
+var TodoEventExternalRunStatuses = []TodoEventExternalRunStatus{TodoEventExternalRunStatusRunning, TodoEventExternalRunStatusWaiting, TodoEventExternalRunStatusDone, TodoEventExternalRunStatusFailed, TodoEventExternalRunStatusCancelled}
+
+// Valid reports whether v is one of TodoEventExternalRunStatuses.
+func (v TodoEventExternalRunStatus) Valid() bool {
+	switch v {
+	case TodoEventExternalRunStatusRunning, TodoEventExternalRunStatusWaiting, TodoEventExternalRunStatusDone, TodoEventExternalRunStatusFailed, TodoEventExternalRunStatusCancelled:
+		return true
+	}
+	return false
+}
+
+// TodoEventExternalRun: A generic external workflow run bound to the to-do: its stable source and run id, observed
+// status, optional context and the runner's state time.
+type TodoEventExternalRun struct {
+	Source    string                     `json:"source"`
+	RunID     TodoEventExternalRunID     `json:"run_id"`
+	Status    TodoEventExternalRunStatus `json:"status"`
+	Summary   string                     `json:"summary,omitempty"`
+	URL       string                     `json:"url,omitempty"`
+	UpdatedAt time.Time                  `json:"updated_at"`
+}
+
 // TodoChangedEvent: event.todo.changed: a to-do was created or deleted, or its title, whether it is done (or failed
-// to start), its supervisor, the thread it is bound to, or its external responsible party changed. Changes within
-// about a second of each other are told once, as the to-do is at the end of them. title, thread, done and responsible
-// are as after the change (the last ones for a deleted to-do); thread and responsible are left out when the to-do has
-// none, done unless the to-do is done (closed, or its task failed to start). supervisor is the conversation that
-// supervises it (the main conversation or a leader, see leaders.schema.json), left out when none does; a change of
-// supervisor (the task moved to another leader) sends it too. kind is concern for something the owner raised in the
-// main conversation and wants an answer to; such a to-do is done only once its outcome was reported to the owner (an
-// event.todo.decision of source reported comes with it), never on its own; kind is left out for a to-do or a task and
-// never changes. Notes, agents and decisions changing do not send it (decisions have event.todo.decision). Read the
-// to-do again if it matters.
+// to start), its supervisor, the thread it is bound to, its external responsible party or its external workflow run
+// changed. Changes within about a second of each other are told once, as the to-do is at the end of them. title,
+// thread, done, responsible and external_run are as after the change (the last ones for a deleted to-do); thread,
+// responsible and external_run are left out when the to-do has none, done unless the to-do is done (closed, or its
+// task failed to start). supervisor is the conversation that supervises it (the main conversation or a leader, see
+// leaders.schema.json), left out when none does; a change of supervisor (the task moved to another leader) sends it
+// too. kind is concern for something the owner raised in the main conversation and wants an answer to; such a to-do
+// is done only once its outcome was reported to the owner (an event.todo.decision of source reported comes with it),
+// never on its own; kind is left out for a to-do or a task and never changes. Notes, agents and decisions changing do
+// not send it (decisions have event.todo.decision). Read the to-do again if it matters.
 type TodoChangedEvent struct {
 	ID          string                `json:"id"`
 	Title       string                `json:"title"`
@@ -6146,6 +6187,7 @@ type TodoChangedEvent struct {
 	Supervisor  string                `json:"supervisor,omitempty"`
 	Kind        string                `json:"kind,omitempty"`
 	Responsible *TodoEventResponsible `json:"responsible,omitempty"`
+	ExternalRun *TodoEventExternalRun `json:"external_run,omitempty"`
 	What        string                `json:"what"`
 }
 
@@ -6679,6 +6721,55 @@ var AssistantEventDeliveries = []string{"delivered", "queued", "replaced"}
 
 type AssistantEventResult struct {
 	Delivery string `json:"delivery"`
+}
+
+// AssistantGateRulesParams: assistant.gate_rules asks the extension for dynamic rules of one assistant command-gate
+// contribution. The call is optional: older extensions answer unknown_method and use only their static gate file.
+type AssistantGateRulesParams struct {
+	Contribution string `json:"contribution"`
+}
+
+// AssistantGateRule: one dynamic command-gate rule, with exactly the static gate file's method/path/body/action shape
+// and first-match semantics.
+type AssistantGateRule struct {
+	// An HTTP method or * for every method.
+	Method string `json:"method"`
+	// A slash-separated path pattern: * matches one segment and ** matches the remainder.
+	Path string `json:"path"`
+	// Optional top-level JSON request-body fields that must match.
+	Body   map[string]AssistantGateRuleBodyValue `json:"body,omitempty"`
+	Action string                                `json:"action"`
+}
+
+// AssistantGateRuleBodyValue: one arbitrary JSON value in a dynamic gate rule's top-level request-body matcher.
+// It stays opaque: A gate body matcher may compare any JSON scalar, array, or object.
+type AssistantGateRuleBodyValue json.RawMessage
+
+// MarshalJSON writes the JSON as it is (null when empty).
+func (v AssistantGateRuleBodyValue) MarshalJSON() ([]byte, error) {
+	return json.RawMessage(v).MarshalJSON()
+}
+
+// UnmarshalJSON keeps a copy of the JSON as it is.
+func (v *AssistantGateRuleBodyValue) UnmarshalJSON(data []byte) error {
+	return (*json.RawMessage)(v).UnmarshalJSON(data)
+}
+
+// Values of AssistantGateRuleAction.
+const (
+	AssistantGateRuleActionAllow   = "allow"
+	AssistantGateRuleActionConfirm = "confirm"
+	AssistantGateRuleActionDeny    = "deny"
+)
+
+// AssistantGateRuleActions are the values of AssistantGateRuleAction, in order.
+var AssistantGateRuleActions = []string{"allow", "confirm", "deny"}
+
+// AssistantGateRulesResult: dynamic rules to prepend to the static gate file's rules, after manager and per-chat user
+// rules. An empty array is valid. Any malformed or invalid response is rejected as a whole in favor of the static
+// rules.
+type AssistantGateRulesResult struct {
+	Rules []AssistantGateRule `json:"rules"`
 }
 
 // AssistantDataStatusParams: assistant.data_status takes no parameters.
@@ -9522,6 +9613,7 @@ var newDef = map[string]func() any{
 	"KBForgottenEvent":              func() any { return new(KBForgottenEvent) },
 	"TodoEventThread":               func() any { return new(TodoEventThread) },
 	"TodoEventResponsible":          func() any { return new(TodoEventResponsible) },
+	"TodoEventExternalRun":          func() any { return new(TodoEventExternalRun) },
 	"TodoChangedEvent":              func() any { return new(TodoChangedEvent) },
 	"TodoEventDecision":             func() any { return new(TodoEventDecision) },
 	"TodoDecisionEvent":             func() any { return new(TodoDecisionEvent) },
@@ -9556,6 +9648,9 @@ var newDef = map[string]func() any{
 	"AssistantEntriesChangedEvent":  func() any { return new(AssistantEntriesChangedEvent) },
 	"AssistantEventParams":          func() any { return new(AssistantEventParams) },
 	"AssistantEventResult":          func() any { return new(AssistantEventResult) },
+	"AssistantGateRulesParams":      func() any { return new(AssistantGateRulesParams) },
+	"AssistantGateRule":             func() any { return new(AssistantGateRule) },
+	"AssistantGateRulesResult":      func() any { return new(AssistantGateRulesResult) },
 	"AssistantDataStatusParams":     func() any { return new(AssistantDataStatusParams) },
 	"AssistantDataItem":             func() any { return new(AssistantDataItem) },
 	"AssistantDataStatusResult":     func() any { return new(AssistantDataStatusResult) },
@@ -9763,6 +9858,7 @@ var Calls = map[string]Call{
 	"assistant.memory":                {Name: "assistant.memory", From: "program", Params: "AssistantMemoryParams", Result: "AssistantMemoryResult"},
 	"assistant.entries.list":          {Name: "assistant.entries.list", From: "program", Params: "AssistantEntriesParams", Result: "AssistantEntriesResult"},
 	"assistant.event":                 {Name: "assistant.event", From: "program", Params: "AssistantEventParams", Result: "AssistantEventResult"},
+	"assistant.gate_rules":            {Name: "assistant.gate_rules", From: "hub", Params: "AssistantGateRulesParams", Result: "AssistantGateRulesResult"},
 	"event.assistant.entries.changed": {Name: "event.assistant.entries.changed", From: "hub", Params: "AssistantEntriesChangedEvent", Result: "", Event: true},
 	"assistant.data_status":           {Name: "assistant.data_status", From: "program", Params: "AssistantDataStatusParams", Result: "AssistantDataStatusResult"},
 	"machines.pair_link":              {Name: "machines.pair_link", From: "program", Params: "MachinesPairLinkParams", Result: "MachinesPairLinkResult"},
