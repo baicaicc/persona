@@ -16,7 +16,8 @@ import { usageLimitLabel } from "../../lib/usage-limit";
 import type { Interaction, Session } from "../../lib/types";
 import { Toasts } from "../../ui/atoms";
 import { SOURCE_INLINE, SOURCE_NARROW } from "../../lib/task-source";
-import { AssistantActionBar, DOCK_CAPSULE, FeedLineView, TaskDock } from "./Tasks";
+import { AssistantActionBar, DOCK_CAPSULE, FeedLineView } from "./Tasks";
+import { TaskDock } from "./TaskRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 beforeAll(() => loadPages(), 60_000);

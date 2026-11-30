@@ -41,7 +41,8 @@ vi.mock("../lib/feed", async (orig) => ({
 
 const { getState } = await import("../lib/store");
 const { Routines } = await import("./assistant/Routines");
-const { FeedLineView, PlanCard, TaskDock } = await import("./assistant/Tasks");
+const { FeedLineView, PlanCard } = await import("./assistant/Tasks");
+const { TaskDock } = await import("./assistant/TaskRows");
 const { TodosView } = await import("./Todos");
 beforeAll(() => loadPages(), 60_000);
 

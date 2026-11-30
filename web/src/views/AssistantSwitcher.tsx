@@ -265,7 +265,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
       <span className="min-w-0">
         <span className="block truncate text-[13px] leading-tight font-medium text-ink">{name}</span>
         {quiet && openPage && (
-          <span aria-hidden data-head-page={openPage.k} className="flex items-center gap-1 truncate text-[11px] leading-tight text-ink-2">
+          <span aria-hidden data-head-page={openPage.k} className="flex items-center gap-1 truncate text-submeta leading-tight text-ink-2">
             <Icon name={openPage.icon} size={11} stroke={2} className="shrink-0" />
             <span className="truncate">{openPage.label}</span>
           </span>
