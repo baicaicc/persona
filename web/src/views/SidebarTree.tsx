@@ -638,12 +638,17 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
 // The workspace's name a step under the machine's and in the rows' colour, bold as the phone's headline; its states are
 // the counts on the right (no mark before the name), the chevron at the end; its rows sit right under it, not indented:
 // the size, the weight and the room above say the level. `muted`: a quiet group's title (Idle spaces) in grey.
+/** A group's Agents on one rounded fill a step off the sidebar (white in light, a shade up in dark), with no frame and no
+ *  rules between the rows: the phone's grouped list, which tells the groups apart without the boxes a card draws. */
+export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-card bg-surface p-1";
+
 function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
   const mutes = useStore((st) => st.mutes);
   const [folded, toggle] = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
   return (
-    <div className="mt-2">
-      <div className="group/sec relative flex items-center gap-1 pr-2 pl-2 [@media(hover:none)]:pr-11" {...(onMenu ? contextMenuProps((at, el) => onMenu(at, el, { folded, toggle })) : {})}>
+    <div className={muted ? "mt-2" : "mt-3"}>
+      {/* the title starts where the rows' marks do, inside the fill */}
+      <div className={cx("group/sec relative flex items-center gap-1 pr-2 [@media(hover:none)]:pr-11", muted ? "pl-2" : "pl-3")} {...(onMenu ? contextMenuProps((at, el) => onMenu(at, el, { folded, toggle })) : {})}>
         <button type="button" aria-expanded={!folded} onClick={toggle} className={cx("relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left text-meta [@media(pointer:coarse)]:min-h-11", muted ? "font-medium text-ink-3 hover:text-ink-2" : "font-semibold text-ink")}>
           {title}
         </button>
@@ -651,7 +656,8 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
         <FoldChevron folded={folded} toggle={toggle} givesWay={menuButton} />
       </div>
       <Collapse open={!folded} sidebarFold>
-        <div className="flex flex-col gap-px" inert={folded || undefined}>{children}</div>
+        {/* Idle spaces holds workspaces, each on its own fill: no fill around them */}
+        <div className={muted ? "flex flex-col gap-px" : GROUP_FILL} inert={folded || undefined}>{children}</div>
       </Collapse>
     </div>
   );
