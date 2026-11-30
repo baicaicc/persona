@@ -177,7 +177,6 @@
   "module_screen_share_hint": "在「机器」中打开对应电脑的详情页，即可查看其实时屏幕并通过浏览器远程控制。",
   "subagents_running": "{count} 个运行中",
   "subagents_need_you": "{count} 个待你确认",
-  "sort_activity": "按最近更新排序",
   "sort_title": "排序",
   "sort_priority": "优先级",
   "sort_updated": "最近更新",
