@@ -4,6 +4,7 @@ import { memo, useCallback, useMemo, useState, useSyncExternalStore, type ReactN
 import { formatList, t } from "../i18n";
 import { awaitsReply, justFinished, sessionSource, sourceName } from "../lib/agent-groups";
 import { addSection, arrangeSessions, assignSection, GROUP_LABEL, isDefaultView, providerLabel, refreshAgentSessions, removeSection, resetView, setView, SHOW_LABEL, SORT_LABEL, toggleProvider, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, viewOf, type AgentPrefs, type AgentSession, type GroupBy, type ShowMode, type SortBy } from "../lib/agents";
+import { stateName } from "../lib/state-labels";
 import { activityOf, backgroundWaiting, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortTime, stateOf, tabLabel } from "../lib/format";
 import { useHerdrTabName } from "../lib/agents-display";
 import { firstAndCurrent } from "../lib/persona-nav";
@@ -556,8 +557,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
         <>
           <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
           {/* the state right after the agent's mark, before the title (the phone's row, Mail's unread dot): read down
-              the left edge, and never under the ⋯; a plain idle Agent leaves the column empty so titles stay aligned */}
-          <span className="flex size-3.5 shrink-0 items-center justify-center">{st === "idle" && !awaiting && !finished && !leadActive && phase !== "error" ? null : stateMark}</span>
+              the left edge, and never under the ⋯. Nothing to do is the grey dot; an Agent waiting on your reply is grey
+              here too and says "Awaiting reply" in green at the row's end, as the phone does, so it never reads as unread */}
+          <span className="flex size-3.5 shrink-0 items-center justify-center">{awaiting ? <StatusMark state="idle" /> : stateMark}</span>
         </>
       ) : chatRow ? null : (
         <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
@@ -675,6 +677,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {/* the row's end says what waits on you when something does, else when it last moved (as the phone's list does);
           a Lark group or desktop app keeps its mark, which opens where it came from, while a terminal (most rows) needs none */}
       {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={aside} />}
+      {thin && awaiting && pendingCount === 0 && <span className={cx("shrink-0 whitespace-nowrap text-submeta font-medium text-green", aside)}>{stateName("awaits_reply")}</span>}
       {showState && !s.assistant && pendingCount === 0 && s.updated_at && <time dateTime={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums", aside)}>{shortTime(s.updated_at)}</time>}
       {pendingCount > 0 && <span className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums", aside)}>{pendingCount}</span>}
       {chatRow && <span className="flex size-3.5 shrink-0 items-center justify-center">{st === "working" || unseen || leadActive ? stateMark : null}</span>}
