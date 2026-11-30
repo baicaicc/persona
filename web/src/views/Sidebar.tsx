@@ -130,6 +130,8 @@ export const HerdrNotices = memo(function HerdrNotices() {
 const HubNoticeLine = memo(HubNoticeLineContent);
 const SidebarUsage = memo(SidebarUsageContent);
 const LinkTodoDialog = memo(lazyDialog(() => import("./LinkTodoDialog").then((m) => m.LinkTodoDialog)));
+// All Persona chats as a panel beside the sidebar, from its own chunk on the first open
+const AllChatsPopover = lazyDialog(() => import("./assistant/AllChatsPopover").then((m) => m.AllChatsPopover));
 const BotmuxModeChip = lazy(() => import("./BotmuxModeChip"));
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
 const ConversationRowMenu = lazy(() => import("./ConversationRowMenu"));
@@ -371,6 +373,18 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
     [leaders, assistant?.main, assistant?.background_supervisor, allConversations, directionNames, baseCounts],
   );
+  // All Persona chats opens a panel beside the sidebar on a wide screen (the full page took the main screen for a pick);
+  // a ⌘ / Ctrl click, and a phone's drawer, still open the page
+  const [allChats, setAllChats] = useState<HTMLElement | null>(null);
+  const closeAllChats = useCallback(() => setAllChats(null), []);
+  const openAllChats: GoFn = (to, open) => (e) => {
+    if (narrow || e.metaKey || e.ctrlKey || e.shiftKey) return go(to, open)(e);
+    e.preventDefault();
+    const row = e.currentTarget as HTMLElement;
+    setAllChats((cur) => (cur ? null : row));
+  };
+  const listedChats = useMemo(() => allConversations.filter((c) => c.session_id !== assistant?.main && !isBackgroundSupervisor(assistant, c.session_id)), [allConversations, assistant]);
+  const chatRoute = useCallback((c: Session) => conversationPage(c.session_id, c.machine_id, c.manager), []);
   const recentCount = useRecentCount();
   const ownChats = recentConversations(allConversations, assistant?.main, leaders, assistant?.background_supervisor, assistant?.recent_task_chats === true, assistant?.conversation_order);
   const [arranging, setArranging] = useState(false);
@@ -516,7 +530,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 </>
               ))}
               {assistant && (
-                <NavRow k="history" reg={reg} hover={hover} active={activeKey === "history"} to={{ name: "history" }} go={go} icon="list"
+                <NavRow k="history" reg={reg} hover={hover} active={activeKey === "history" || allChats !== null} to={{ name: "history" }} go={openAllChats} icon="list"
                   label={t("sidebar.all_chats")}
                   hintCount={unarchived > 0 ? {
                     n: unarchived,
@@ -526,6 +540,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
             </div>
           </Section>
         )}
+
+        {allChats && <AllChatsPopover open onClose={closeAllChats} anchor={allChats} chats={listedChats} activeKey={activeKey} routeOf={chatRoute} />}
 
         <PersonalAgents reg={reg} hover={hover} activeKey={activeKey} go={go} />
 
