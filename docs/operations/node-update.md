@@ -4,6 +4,18 @@ When a machine connects to the hub actively through Persona Link (`kind: link`),
 
 This updates the executable used by the resident node; it does not update the connector persona-link or its independent Mac helper package. Implementation: `server/internal/devices/deploy_rpc.go`, `server/internal/node/update.go`, `server/internal/nodeupdate/`. The old SSH / tailcat deploy entry points stay.
 
+
+### Runner nodes and Hub self-update
+
+During a blue-green Hub switch, sessions on a remote resident node (`node_update: true`)
+that explicitly announces the optional `node_runner_v1` capability do not block Hub self-update,
+including when automatic node updates are enabled. A deploying computer still blocks. Local
+nodes, ephemeral nodes, missing capabilities and non-slot restarts keep their existing policy.
+This does not authorize a node hot update: that separately requires `node_hot_update_v1`.
+There is no protocol-floor change; older hubs ignore the optional capability and newer hubs
+keep the conservative behavior for older nodes.
+
+
 ## Usage
 
 The manager selects the program the resident node reports in `node.info` ([link.md](link.md) "The device's program"). A `persona-node` resident requires a `persona-node` package. A `personad` resident, or an older node that omits its program, gets `personad`. The executable path may differ from the program name. For example, a device file named `persona-node` that still runs `personad` receives a `personad` update in place.
@@ -101,7 +113,7 @@ A new protocol cannot make an old node that does not know it update itself. When
 
 Reinstalling the independent Persona Link helpers on Mac does not replace an installed resident node automatically; upgrading the connector does not count as doing this step. The first migration should use a node artifact that includes this capability.
 
-Updates are offered only for resident nodes with a supported way to recover the process: systemd or launchd, recognized by the environment they set (`INVOCATION_ID`, `XPC_SERVICE_NAME`), or another supervisor that starts the node again whenever it exits and says so by running it as `node --attach --supervised` (a container's entry script, supervisord, runit, s6 on Linux and macOS, [link.md](link.md) "Without systemd"; persona-link's scheduled-task supervisor on Windows, [windows.md](windows.md) "Updates through the hub"). A stdio node run directly, or a resident process started by hand with nothing to restart it (nohup, cron `@reboot`), shows why it cannot be updated remotely. On macOS under launchd, in-place single-binary updates are also refused with an actionable reason when the executable runs inside a `.app` bundle (which would break the bundle code seal) or carries only an ad-hoc signature without a configured `nodesign` signer (`PERSONA_ALLOW_ADHOC_MAC_UPDATE=1` opts in for local development), and `Commit` likewise refuses an ad-hoc fallback stage when a configured `nodesign` signer fails unless `PERSONA_ALLOW_ADHOC_MAC_UPDATE=1`, because changing its cdhash triggers launch constraint failures (`EX_CONFIG 78`). An old hub lacks the new orchestration logic and must also first be upgraded through its original channel.
+Updates are offered only for resident nodes with a supported way to recover the process: systemd or launchd, recognized by the environment they set (`INVOCATION_ID`, `XPC_SERVICE_NAME`), or another supervisor that starts the node again whenever it exits and says so by running it as `node --attach --supervised` (a container's entry script, supervisord, runit, s6 on Linux and macOS, [link.md](link.md) "Without systemd"; persona-link's scheduled-task supervisor on Windows, [windows.md](windows.md) "Updates through the hub"). A stdio node run directly, or a resident process started by hand with nothing to restart it (nohup, cron `@reboot`), shows why it cannot be updated remotely. On macOS under launchd, in-place single-binary updates are refused when the executable runs inside a `.app` bundle (which would break the bundle code seal). Instead, `Persona Link.app`-bundled nodes advertise `mac_bundle_update_v1` and `update_managed_by: "persona_link_app"`, skip automatic Hub single-binary redeploys, and support `node.update.trigger_bundle`, which opens `persona://check-updates` on `Persona Link.app`; Sparkle 2 then performs an atomic bundle update coordinated with `node.sock` `bundle_update.prepare` / `bundle_update.commit_exit` / `bundle_update.cancel` (`server/internal/node/bundle_update.go`). An old hub lacks the new orchestration logic and must also first be upgraded through its original channel.
 
 ## Protocol and install boundaries
 

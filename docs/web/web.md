@@ -2420,8 +2420,8 @@ Keep selectors disjoint. Overlapping matches or missing confirmation text block 
 selector disables its field. The writer still enforces authorization and revision checks for every client. Guidance
 belongs to the Web module registration and adds nothing to the portable configuration document or update.
 
-**Work management guide on demand** (#11055, `web/src/lib/labs-work-guide.ts`). This switch applies to the selected
-Assistant across devices and defaults to off. Enabling it moves the workflows for to-dos, delegation, supervision and
+**On-demand work skill and MCP tools** (#11055, #18743, `web/src/lib/labs-work-guide.ts`). This switch applies to the selected
+Assistant across devices and defaults to on. It moves the workflows for to-dos, delegation, supervision and
 review into the built-in `persona-work` skill. On a fresh chat, the MCP server offers `work_tools_search` and adds
 only the work tools requested by name to that connection. Switching it off restores the full startup instructions
 and the original MCP list, including the existing load-all or deferred-loading preference. After either
@@ -2434,6 +2434,13 @@ experimental To-dos & Tasks capabilities without flag sprawl. Changes take effec
 request; switching it off restores the standard experience with zero data migration or data loss. Older hubs that do
 not expose boolean `todos_v2` degrade gracefully to a read-only row with an update hint. Graduation (making the new
 experience the default for at least one release with rollback kept) or removal is tracked in #14538.
+
+**Chat timeline highlights** (#18813, #18863, `web/src/lib/labs-timeline-highlights.ts`). This assistant-scoped switch
+applies to the selected Assistant and defaults to off (`timeline_highlights` on `GET`/`PUT /api/v1/assistant`, guarded
+by `expected_timeline_highlights` optimistic locking and explicit manager targeting). Changes take effect immediately on
+open and newly opened chats and broadcast `assistant_settings` to keep other open tabs in sync; turning it off restores
+the uniform timeline rail immediately with zero effect on messages, stars, or history. Older hubs that omit boolean
+`timeline_highlights` degrade to a read-only row with an update hint. Graduation or removal is tracked in #18813.
 
 **Unified Integrations & Extensions** (#14802, #14805, #14868, #14874, #15423, #15424, `web/src/lib/labs-integrations-v2.ts`,
 `web/src/views/settings/Integrations.tsx`, `web/src/views/settings/IntegrationDetail.tsx`). This single assistant-scoped
@@ -2528,6 +2535,17 @@ leaves the page.
   from its unchanged buffer, input keeps flowing, and the choice is set back to Standard so the next terminal does not fail
   the same way. A toast says so; if Standard could not be saved, it says that instead. A terminal that fell back stays on
   Standard until it is opened again.
+
+**Agents Highlights tab** (#18803, #18806, #18807, `web/src/lib/labs-agents-highlights.ts`,
+`web/src/lib/agent-highlights.ts`, `web/src/views/agents/HighlightsList.tsx`). This assistant-scoped switch applies across
+devices and defaults to off (`agents_highlights` on `GET`/`PUT /api/v1/assistant`, guarded by `expected_agents_highlights`
+optimistic locking and explicit manager targeting). When enabled, a leading **Highlights** segment appears in the Agents
+`GroupingBar` (which scrolls horizontally without truncating labels when more than five segments are shown) without switching
+away from the current grouping automatically; selecting it remembers the choice in `persona.agentGrouping` and lazy-loads
+the server-ranked projection (`GET /api/v1/agents/highlights`) with three mutually exclusive tiers (`needs_you`, `focused`,
+and `recent_quiet`), row-order locking while hovered or focused, and zero cold first-screen bundle growth. Turning the switch
+off—or connecting to an older hub that omits `agents_highlights` or answers 404—hides the tab and falls back cleanly to the
+previous ordinary grouping while preserving all session engagement data. Graduation or removal is tracked in #18803.
 
 ### Adding, graduating and removing an entry
 
