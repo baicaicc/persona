@@ -38,6 +38,8 @@
   "launch_failed": "Couldn't start",
   "launch_background": "Starting in background",
   "idle_spaces": "Idle spaces {count}",
+  "more_idle": "{count} more idle",
+  "hide_idle": "Hide {count} idle",
   "recent": "Recent (not running)",
   "show_less": "Show less",
   "show_more": "Show {count} more",

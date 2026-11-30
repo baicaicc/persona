@@ -37,6 +37,8 @@
   "launch_failed": "启动失败",
   "launch_background": "后台启动中",
   "idle_spaces": "空闲空间 {count}",
+  "more_idle": "还有 {count} 个空闲",
+  "hide_idle": "收起空闲的 {count} 个",
   "recent": "最近（未运行）",
   "show_less": "收起",
   "show_more": "再显示 {count} 个",

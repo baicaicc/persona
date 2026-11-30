@@ -1,10 +1,11 @@
 // The Agents section's trees (by to-do, repository, space, machine, terminal) and the rows they hold. Imports only
 // SidebarParts and SidebarRows among the sidebar's files.
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { isSpaceMuted } from "../lib/agent-filter";
 import { isQuiet, sessionHost, type AgentMutes, type Space } from "../lib/agent-groups";
 import { engineName } from "../lib/engine-names";
+import { sessionTitle } from "../lib/format";
 import { useHeldSeenOrder } from "../lib/seen-rows";
 import { showsWorktreeLevel, type RepoMachine, type RepoTree, type RepoWorktree } from "../lib/agent-repos-core";
 import { paneRoute, tabRowKeys, type ChildStates, type HerdrMachine, type HerdrSpace, type HerdrTab } from "../lib/herdr-tree";
@@ -611,19 +612,19 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
       }>
       <Collapse open={!folded} sidebarFold unclipped>
         <div className="flex flex-col gap-px" inert={folded || undefined}>
-          <WindowedRows items={busy} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />} />
+          <WindowedRows items={busy} holds={(sp) => holdsRow(sp.tree, p.activeKey) || holdsSpaceShells(sp, matched, p.activeKey)} render={(sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} foldIdle {...p} />} />
           {unmatched.map((ts) => <ShellWorkspaceBlock key={`${ts.host}/${ts.id}`} mid={m.machine.id} online={online} sp={ts} {...p} />)}
           {m.other.length > 0 && (
             // "Other": the machine's agents outside any workspace (Codex threads, runtimes without spaces)
             <TreeBlock foldKey={m.otherFoldKey} sessions={m.other} activeKey={p.activeKey} title={<span className="min-w-0 truncate font-medium">{t("sidebar.other")}</span>} right={(folded) => <SessionTally sessions={m.other} folded={folded} />}>
-              <WindowedRows items={m.other} holds={(s) => rowKey(s) === p.activeKey} render={(s) => <TreeSessionRow key={s.session_id} s={s} {...p} />} />
+              <IdleSplit foldKey={m.otherFoldKey} items={m.other} {...p} />
             </TreeBlock>
           )}
           {!m.sessions.length && !hasShells && <p className="truncate px-3 py-1 text-[12px] text-ink-3">{online ? t("sidebar.none_running") : t("sidebar.agents_in_recent")}</p>}
           {quiet.length > 0 && (
             // the workspaces with nothing going on, one folded row at the machine's foot (the phone's Idle Spaces): the
             // list reads as what needs a look; it opens by itself while it holds the open row
-            <TreeBlock foldKey={`${m.foldKey}/idle`} startFolded sessions={quiet.flatMap((sp) => sp.tree)} activeKey={p.activeKey} muted
+            <TreeBlock foldKey={`${m.foldKey}/idle`} visit sessions={quiet.flatMap((sp) => sp.tree)} activeKey={p.activeKey} muted
               title={<span className="min-w-0 truncate">{t("sidebar.idle_spaces", { count: quiet.length })}</span>}
               right={() => <GroupCount n={quiet.reduce((n, sp) => n + sp.tree.length, 0)} label={t("sidebar.agent_count", { count: quiet.reduce((n, sp) => n + sp.tree.length, 0) })} />}>
               {quiet.map((sp) => <WorkspaceBlock key={sp.key} sp={sp} online={online} shellsBySpace={matched} {...p} />)}
@@ -646,9 +647,12 @@ export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p
 /** State cards are cards of their own: no fill around them, a little room between them. */
 export const groupFill = (style: AgentRowStyle) => (style === "cards" ? "mt-1 flex flex-col gap-1.5" : GROUP_FILL);
 
-function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
+function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, visit, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; /** Folded each visit, opened for this one only (useVisitFold). */ visit?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
   const mutes = useStore((st) => st.mutes);
-  const [folded, toggle] = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
+  const holds = holdsRow(sessions, activeKey) || Boolean(holdsExtra);
+  const kept = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds });
+  const once = useVisitFold(foldKey, holds);
+  const [folded, toggle] = visit ? once : kept;
   const rowStyle = useAgentRowStyle();
   return (
     <div className={muted ? "mt-2" : "mt-3"}>
@@ -680,7 +684,55 @@ function FoldChevron({ folded, toggle, givesWay }: { folded: boolean; toggle: ()
   );
 }
 
-function WorkspaceBlock({ sp, online, shellsBySpace, ...p }: { sp: HerdrSpace; online: boolean; shellsBySpace?: Map<string, TermSpace[]> } & TreeProps) {
+// Opened for this visit only, as the phone's list keeps its opened idle rows and Idle spaces (iOS ChatsView expandedIdle,
+// expandedQuiet): the next load folds them again, so each look starts with what needs one. Holding the open row opens it.
+const visitFolds = new Map<string, boolean>();
+function useVisitFold(key: string, holds: boolean): [boolean, () => void] {
+  const [open, setOpen] = useState(() => visitFolds.get(key));
+  const folded = open === undefined ? !holds : !open;
+  const toggle = () => {
+    visitFolds.set(key, folded);
+    setOpen(folded);
+  };
+  return [folded, toggle];
+}
+
+type TreeItem = HerdrTab | Session;
+const itemSessions = (x: TreeItem) => ("lead" in x ? x.sessions : [x]);
+
+// A busy space's rows: those with something going on, then the idle ones behind one line, "3 more idle" and what they
+// are (the phone's compact list, iOS AgentListOrder.stays); opened, the line folds them again. `off`: every row as is
+// (a space under Idle spaces, already folded as a whole).
+function IdleSplit({ foldKey, items, off, ...p }: { foldKey: string; items: TreeItem[]; off?: boolean } & TreeProps) {
+  const mutes = useStore((st) => st.mutes);
+  const heldOrder = useHeldSeenOrder();
+  const { busy, idle } = useMemo(() => {
+    const quiet = (x: TreeItem) => !off && itemSessions(x).every((s) => isQuiet(s, mutes, heldOrder));
+    return { busy: items.filter((x) => !quiet(x)), idle: items.filter(quiet) };
+  }, [items, off, mutes, heldOrder]);
+  const [folded, toggle] = useVisitFold(`${foldKey}/idle-rows`, idle.some((x) => holdsRow(itemSessions(x), p.activeKey)));
+  const rows = (list: TreeItem[]) => (
+    <WindowedRows<TreeItem>
+      items={list}
+      holds={(x) => holdsRow(itemSessions(x), p.activeKey)}
+      render={(x) => ("lead" in x ? <TabRow key={x.key} t={x} {...p} /> : <TreeSessionRow key={x.session_id} s={x} {...p} />)}
+    />
+  );
+  if (!idle.length) return rows(items);
+  return (
+    <>
+      {busy.length > 0 && rows(busy)}
+      {!folded && rows(idle)}
+      <button type="button" aria-expanded={!folded} onClick={toggle} data-idle-fold className="flex h-7 min-w-0 items-center gap-2 rounded-[7px] px-2 text-left text-label text-ink-3 hover:bg-hover hover:text-ink-2">
+        <Icon name="unfold" size={12} stroke={2.2} className="shrink-0" />
+        <span className="shrink-0">{folded ? t("sidebar.more_idle", { count: idle.length }) : t("sidebar.hide_idle", { count: idle.length })}</span>
+        {folded && <span className="min-w-0 truncate opacity-80">{idle.slice(0, 6).map((x) => sessionTitle("lead" in x ? x.lead : x)).join(" · ")}</span>}
+      </button>
+    </>
+  );
+}
+
+function WorkspaceBlock({ sp, online, shellsBySpace, foldIdle, ...p }: { sp: HerdrSpace; online: boolean; shellsBySpace?: Map<string, TermSpace[]>; /** A busy space: its idle rows fold (IdleSplit). */ foldIdle?: boolean } & TreeProps) {
   const tabs = sp.tabs.length;
   const wsShells = shellsBySpace?.get(sp.key);
   return (
@@ -711,11 +763,7 @@ function WorkspaceBlock({ sp, online, shellsBySpace, ...p }: { sp: HerdrSpace; o
       )}
     >
       {/* a workspace with hundreds of tabs is drawn a part at a time, as the other groupings' long groups are */}
-      <WindowedRows<HerdrTab | Session>
-        items={sp.tabs.length && sp.loose.length ? [...sp.tabs, ...sp.loose] : sp.tabs.length ? sp.tabs : sp.loose}
-        holds={(x) => ("lead" in x ? holdsRow(x.sessions, p.activeKey) : rowKey(x) === p.activeKey)}
-        render={(x) => ("lead" in x ? <TabRow key={x.key} t={x} {...p} /> : <TreeSessionRow key={x.session_id} s={x} {...p} />)}
-      />
+      <IdleSplit foldKey={sp.foldKey} items={sp.tabs.length && sp.loose.length ? [...sp.tabs, ...sp.loose] : sp.tabs.length ? sp.tabs : sp.loose} off={!foldIdle} {...p} />
       {wsShells && wsShells.length > 0 && <ShellPaneRows mid={sp.machineId} online={online} spaces={wsShells} reg={p.reg} hover={p.hover} activeKey={p.activeKey} go={p.go} onNodeMenu={p.onNodeMenu} />}
       {sp.children.length > 0 && <ChildSpaces sp={sp} online={online} shellsBySpace={shellsBySpace} {...p} />}
     </TreeBlock>

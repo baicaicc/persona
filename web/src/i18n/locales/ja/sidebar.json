@@ -37,6 +37,8 @@
   "launch_failed": "起動に失敗",
   "launch_background": "バックグラウンドで起動中",
   "idle_spaces": "アイドル状態のスペース{count}",
+  "more_idle": "ほかに{count}個がアイドル",
+  "hide_idle": "アイドルの{count}個を折りたたむ",
   "recent": "最近（停止中）",
   "show_less": "折りたたむ",
   "show_more": "さらに{count}件表示",
