@@ -37,10 +37,18 @@ export function useActivityDates(sessions: readonly Session[], frozen: boolean):
   return useMemo(() => (s: Session) => dates.get(keyOf(s)) ?? sortDate(s), [dates]);
 }
 
-/** An agent's place in the priority order (#18750): the hub's rank (needs you, error, working, done, idle, a muted one
- *  last in its phase; docs/protocol/agent-states.md "Rank"), lower first. Never derived here. */
+/** An agent's place in the priority order (#18750), lower first: the hub's rank (docs/protocol/agent-states.md "Rank":
+ *  needs you, error, working, done, idle, a muted one last in its phase) with its phases in the order the owner asked
+ *  for the Agents list (2026-11-30): what needs you and errors first, then finished and unseen (unseen, asked and seen,
+ *  just finished), then working, then only waiting in the background, then idle. The reasons inside a phase keep the
+ *  hub's order; nothing is derived here but where each of the hub's phases goes. */
 export type ActivityRank = (s: Session) => number;
-const rankOf: ActivityRank = (s) => viewOf(s).rank;
+export function listRank(rank: number): number {
+  const phase = Math.min(Math.floor(rank / 10), 4), reason = rank % 10;
+  if (phase === 2 && reason === 2) return 40; // working only in the background: after the working ones
+  return [0, 1, 3, 2, 5][phase] * 10 + reason;
+}
+const rankOf: ActivityRank = (s) => listRank(viewOf(s).rank);
 
 /** The ranks as of the last render the list was not held still, as `useActivityDates` keeps the times: while `frozen`
  *  a row that changes state keeps its place until the person looks away. */
