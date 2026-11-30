@@ -9,7 +9,7 @@
 import { useMemo, useRef } from "react";
 import type { Space } from "./agent-groups";
 import type { RepoMachine, RepoWorktree } from "./agent-repos-core";
-import { stateOf } from "./format";
+import { stateOf, viewOf } from "./format";
 import type { HerdrMachine, HerdrSpace } from "./herdr-tree";
 import type { TodoTree, TreeAgent } from "./todo-tree";
 import type { Session } from "./types";
@@ -35,6 +35,27 @@ export function useActivityDates(sessions: readonly Session[], frozen: boolean):
   if (!frozen) held.current = live;
   const dates = frozen ? held.current : live;
   return useMemo(() => (s: Session) => dates.get(keyOf(s)) ?? sortDate(s), [dates]);
+}
+
+/** An agent's place in the priority order (#18750): the hub's rank (needs you, error, working, done, idle, a muted one
+ *  last in its phase; docs/protocol/agent-states.md "Rank"), lower first. Never derived here. */
+export type ActivityRank = (s: Session) => number;
+const rankOf: ActivityRank = (s) => viewOf(s).rank;
+
+/** The ranks as of the last render the list was not held still, as `useActivityDates` keeps the times: while `frozen`
+ *  a row that changes state keeps its place until the person looks away. */
+export function useActivityRanks(sessions: readonly Session[], frozen: boolean): ActivityRank {
+  const live = useMemo(() => new Map(sessions.map((s): [string, number] => [keyOf(s), rankOf(s)])), [sessions]);
+  const held = useRef(live);
+  if (!frozen) held.current = live;
+  const ranks = frozen ? held.current : live;
+  return useMemo(() => (s: Session) => ranks.get(keyOf(s)) ?? rankOf(s), [ranks]);
+}
+
+/** The priority order (the iPhone's By Status): by rank, then the most recently updated, then by id. */
+export function priorityOrder(rank: ActivityRank = rankOf, dateOf: ActivityDate = sortDate) {
+  return (a: Session, b: Session): number =>
+    rank(a) - rank(b) || byTime(dateOf(b), dateOf(a)) || a.session_id.localeCompare(b.session_id) || a.machine_id.localeCompare(b.machine_id);
 }
 
 /** The helpers for one clock. */

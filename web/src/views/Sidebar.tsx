@@ -1,8 +1,8 @@
 import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
-import { saveAgentsDisplay, useAgentsDisplay, useAgentsDisplayEditable, useBotmuxHidden, useBotmuxShown, useShowFilter, useSortByActivity, type AgentsDisplay, type DisplayChange } from "../lib/agents-display";
+import { chooseAgentSort, saveAgentsDisplay, shareGrouping, useAgentSort, useAgentsDisplay, useAgentsDisplayEditable, useBotmuxHidden, useBotmuxShown, useHubGrouping, useShowFilter, type AgentSort, type AgentsDisplay, type DisplayChange } from "../lib/agents-display";
 import { useBotmuxMode } from "../lib/botmux-mode";
-import { activityOrder, useActivityDates } from "../lib/agent-sort";
+import { activityOrder, priorityOrder, useActivityDates, useActivityRanks } from "../lib/agent-sort";
 import { useSidebarEngaged } from "../lib/sidebar-engaged";
 import { setChatList, useChatList } from "../lib/agent-chat-list";
 import { SectionAdd } from "./SectionAdd";
@@ -55,7 +55,7 @@ import { openTodoFromTag, sortTodos, TODO_STATUS_INFO, TODO_TONE_CLASS, type Tod
 import type { Machine, Session } from "../lib/types";
 import { Collapse, cx, EASE, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../ui/atoms";
 import { StateTally, StatusMark } from "../ui/StatusMark";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { HubNoticeLine as HubNoticeLineContent } from "./agents/HubNoticeRow";
 import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog } from "./chat/SessionDialogs";
 import { AGENT_ARCHIVES_FEATURE } from "../lib/agent-archives";
@@ -785,8 +785,11 @@ function AgentsBlock(props: AgentsBlockProps) {
   const dimFilters = showFilter ? storedFilters : DEFAULT_DIMENSION_FILTERS;
   const chatList = useChatList() && showFilter;
   useEffect(() => { if (displayLoaded && !showFilter && storedFilters !== DEFAULT_DIMENSION_FILTERS) resetAgentListFilters(); }, [displayLoaded, showFilter, storedFilters]);
-  const [stored, setGrouping] = useState(() => storedValue("persona.agentGrouping"));
+  const [local, setGrouping] = useState(() => storedValue("persona.agentGrouping"));
   useEffect(() => onGrouping(setGrouping), []);
+  // the hub's grouping, one arrangement on every device (#18750); one this browser does not offer keeps its own
+  const hubGrouping = useHubGrouping();
+  const stored = hubGrouping && AGENT_GROUPINGS.some((g) => g.key === hubGrouping) ? hubGrouping : local;
   const grouping = agentGrouping(stored);
   // a hub without todos shows by machine, a by-todo choice kept for when it has them; to-dos that cannot be read, by
   // status until they can
@@ -804,6 +807,7 @@ function AgentsBlock(props: AgentsBlockProps) {
   const chooseGrouping = useCallback((g: AgentGrouping) => {
     storeValue("persona.agentGrouping", g);
     setGrouping(g);
+    shareGrouping(g);
     // By to-do while its to-dos cannot be read (shown by status): the tap reads them again, as the note's Retry does
     const { todosError, todos } = getState();
     if (g === "todo" && todosError !== null && todos.length === 0) void refreshTodos();
@@ -832,8 +836,13 @@ function ListMenuButton({ open, onClick }: { open: boolean; onClick: React.Mouse
   );
 }
 
-/** What the ⋯ switches show: the hub's answer (null when unread or an older hub) and the two effective values. */
-type ListDisplay = { value: AgentsDisplay | null; sort: boolean; filter: boolean };
+/** What the ⋯ switches show: the hub's answer (null when unread or an older hub), the order and the Filter switch. */
+type ListDisplay = { value: AgentsDisplay | null; sort: AgentSort; filter: boolean };
+const SORTS: { k: AgentSort; label: () => string; icon: IconName }[] = [
+  { k: "priority", label: () => t("sidebar.sort_priority"), icon: "flag" },
+  { k: "updated", label: () => t("sidebar.sort_updated"), icon: "clock" },
+  { k: "structural", label: () => t("sidebar.sort_structural"), icon: "list" },
+];
 /** Local-only By repo switch (#14607): off by default, persisted in this browser. */
 type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 
@@ -842,12 +851,14 @@ type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
  *  holds, so a click shows on every device and that page follows; an older hub has neither field and gets no item. */
 function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption }): MenuItem[] {
   const set = (change: DisplayChange) => { void saveAgentsDisplay(change); hover(null); };
-  const sortable = display.value?.sort_by_activity !== undefined;
+  // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
+  const sortable = true;
   const filterable = display.value?.show_filter !== undefined;
   const hasDisplay = sortable || filterable || Boolean(emptyWorkspaces);
   return [
-    ...(sortable ? [{ key: "sort-activity", label: t("sidebar.sort_activity"), icon: "clock" as const, checked: display.sort, keepOpen: true, divider: true, onSelect: () => set({ sort_by_activity: !display.sort }) }] : []),
-    ...(filterable ? [{ key: "show-filter", label: t("sidebar.show_list_filter"), icon: "filter" as const, checked: display.filter, keepOpen: true, divider: !sortable, onSelect: () => set({ show_filter: !display.filter }) }] : []),
+    { key: "sort-heading", label: t("sidebar.sort_title"), heading: true, divider: true, onSelect: () => {} },
+    ...SORTS.map((o): MenuItem => ({ key: `sort-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.sort === o.k, keepOpen: true, onSelect: () => { chooseAgentSort(o.k); hover(null); } })),
+    ...(filterable ? [{ key: "show-filter", label: t("sidebar.show_list_filter"), icon: "filter" as const, checked: display.filter, keepOpen: true, divider: true, onSelect: () => set({ show_filter: !display.filter }) }] : []),
     ...(emptyWorkspaces ? [{ key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: !sortable && !filterable, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } }] : []),
     ...(archives ? [{ key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } }] : []),
   ];
@@ -990,14 +1001,15 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const narrowed = useMemo(() => pagedFilterOf(dimFilters) ?? {}, [dimFilters]);
   // The activity order (Settings › Agents), held still while the pointer or the keyboard is in the sidebar; off, the
   // hub pages newest first for its cursors but the sidebar presents the same stable herdr order as the complete list.
-  const sortByActivity = useSortByActivity();
+  const sort = useAgentSort();
   const engaged = useSidebarEngaged(groupsRef);
-  const byUpdate = sortByActivity && grouping !== "state";
+  const byUpdate = sort === "updated" && grouping !== "state";
   const listMenu = useMenu();
   const machineOrder = useMemo(() => machines.map((m) => m.id), [machines]);
-  const rowOrder = useMemo(() => machineSessionPresentation(machines), [machines]);
+  // priority: the hub's rank, then the latest update (#18750); otherwise the stable structural order
+  const rowOrder = useMemo(() => (sort === "priority" && grouping !== "state" ? { compare: priorityOrder() } : machineSessionPresentation(machines)), [machines, sort, grouping]);
   const rowNeedsYou = useCallback((s: Session) => s.view ? s.view.counted === true : runtimeNeedsYou(s) && !rowCards(getState().interactions, s.machine_id, s.session_id).heldOnly, []);
-  const listItems = agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort: sortByActivity, filter: showFilter } });
+  const listItems = agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, filter: showFilter } });
   const pagedHeldRows = useMemo(() => {
     if (listQuery.trim()) return [];
     return Object.values(visit.snapshots).filter((s) =>
@@ -1300,13 +1312,16 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const botmuxHidden = useBotmuxHidden();
   // The activity order (Settings › Agents), held still while the pointer or the keyboard is in the sidebar; off, the
   // stable structural order of #11801. By status keeps its own order either way.
-  const sortByActivity = useSortByActivity();
+  const sort = useAgentSort();
   const groupsRef = useRef<HTMLDivElement>(null);
   const engaged = useSidebarEngaged(groupsRef);
-  const byUpdate = sortByActivity && shownGrouping !== "state";
+  const byUpdate = sort === "updated" && shownGrouping !== "state";
   const activityDates = useActivityDates(agents, engaged);
+  const activityRanks = useActivityRanks(agents, engaged);
   const activity = useMemo(() => activityOrder(activityDates), [activityDates]);
-  const rowOrder = byUpdate ? activity.byUpdated : structuralOrder;
+  const byPriority = useMemo(() => priorityOrder(activityRanks, activityDates), [activityRanks, activityDates]);
+  // By status keeps its own order; priority sorts the rows inside every other grouping's sections (#18750)
+  const rowOrder = byUpdate ? activity.byUpdated : sort === "priority" && shownGrouping !== "state" ? byPriority : structuralOrder;
   const listed = useMemo(() => heldAsWorking(withoutBotmux(all, botmuxHidden), interactions), [all, botmuxHidden, interactions]);
   const previewListed = useMemo(() => [...withoutBotmux(previewAll, botmuxHidden)].sort(rowOrder), [previewAll, botmuxHidden, rowOrder]);
   const facets = useMemo(() => buildAgentFacets(listed, machines, pins), [listed, machines, pins]);
@@ -1519,7 +1534,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // the list menu, the paged list's too (agentListItems); with nothing in it the menu's button goes
   const listItems = agentListItems({
     archives, hover, onNavigate,
-    display: { value: displayValue, sort: sortByActivity, filter: showFilter },
+    display: { value: displayValue, sort, filter: showFilter },
     emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
   });
 

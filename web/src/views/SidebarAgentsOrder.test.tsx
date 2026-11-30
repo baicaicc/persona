@@ -270,25 +270,40 @@ describe("the ⋯ menu's direct switches (#14398)", () => {
   // a toggle row (not one of a radio set) draws its check invisibly when off
   const checked = (label: string) => !!menuRow(label)?.querySelector('svg.invisible') === false;
 
-  it("offers both choices, checked as they are, and writes the hub setting on a click", async () => {
+  const radio = (label: string) => menuRow(label)?.getAttribute("aria-checked") === "true";
+  const lastPut = (fetched: ReturnType<typeof vi.fn>) => JSON.parse(String((puts(fetched).at(-1)?.[1] as RequestInit).body));
+
+  it("offers the orders and the Filter, checked as they are, and writes the hub setting on a click", async () => {
     const fetched = hub({ sort_by_activity: false, show_filter: false });
     await setup(fetched);
     await openMenu();
-    expect(checked(t("sidebar.sort_activity"))).toBe(false);
+    expect(radio(t("sidebar.sort_structural"))).toBe(true);
+    expect(radio(t("sidebar.sort_updated"))).toBe(false);
     expect(checked(t("sidebar.show_list_filter"))).toBe(false);
 
-    await act(async () => menuRow(t("sidebar.sort_activity"))!.click());
+    // a hub without `sort` keeps the order in its activity switch
+    await act(async () => menuRow(t("sidebar.sort_updated"))!.click());
     await flush();
-    expect(JSON.parse(String((puts(fetched).at(-1)?.[1] as RequestInit).body))).toEqual({ sort_by_activity: true });
-    expect(checked(t("sidebar.sort_activity"))).toBe(true); // the menu stays open
+    expect(lastPut(fetched)).toEqual({ sort_by_activity: true });
+    expect(radio(t("sidebar.sort_updated"))).toBe(true); // the menu stays open
 
     await act(async () => menuRow(t("sidebar.show_list_filter"))!.click());
     await flush();
-    expect(JSON.parse(String((puts(fetched).at(-1)?.[1] as RequestInit).body))).toEqual({ show_filter: true });
+    expect(lastPut(fetched)).toEqual({ show_filter: true });
     expect(filterButton()).not.toBeNull();
   });
 
-  it("shows neither on a hub that does not have the fields", async () => {
+  it("saves the order on a hub that keeps one, so every device follows it (#18750)", async () => {
+    const fetched = hub({ sort_by_activity: false, show_filter: false, sort: "", grouping: "" });
+    await setup(fetched);
+    await openMenu();
+    await act(async () => menuRow(t("sidebar.sort_priority"))!.click());
+    await flush();
+    expect(lastPut(fetched)).toEqual({ sort: "priority" });
+    expect(radio(t("sidebar.sort_priority"))).toBe(true);
+  });
+
+  it("keeps the order in this browser on a hub that does not have the fields, and offers no Filter", async () => {
     const fetched = vi.fn((url: string) => {
       const path = new URL(url, "http://x").pathname;
       if (path === "/api/v1/agents/display-settings") return json({ show_botmux: true, configured: true });
@@ -298,7 +313,11 @@ describe("the ⋯ menu's direct switches (#14398)", () => {
     const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Agent 列表选项"]');
     if (menu) {
       await openMenu();
-      expect(menuRow(t("sidebar.sort_activity"))).toBeUndefined();
+      expect(radio(t("sidebar.sort_structural"))).toBe(true);
+      await act(async () => menuRow(t("sidebar.sort_priority"))!.click());
+      await flush();
+      expect(puts(fetched)).toEqual([]);
+      expect(localStorage.getItem("persona.agentSort")).toBe("priority");
       expect(menuRow(t("sidebar.show_list_filter"))).toBeUndefined();
     }
   });
