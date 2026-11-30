@@ -85,7 +85,7 @@ import { followHinted } from "../lib/hinted-read";
 import { heldCounts } from "../lib/seen-outbox";
 import { heldSidesOf, useHeldVersion } from "../lib/use-child-sessions";
 import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
-import { BADGE_CLASS, DOT_CLASS, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, GroupFoldButton, useActiveKey, useGo, useNavPages } from "./SidebarParts";
+import { BADGE_CLASS, DOT_CLASS, splitMenuPages, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, GroupFoldButton, useActiveKey, useGo, useNavPages } from "./SidebarParts";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { InGroupFill, NavRow, PersonalAgents, PersonaRow, SessionRow, SubHeading, unreadShown } from "./SidebarRows";
 import { GROUP_FILL } from "./SidebarTree";
@@ -650,19 +650,6 @@ export function navGridColumns(n: number): number {
   return Math.max(1, n <= 6 ? n : Math.min(6, Math.ceil(n / 2)));
 }
 
-/** The pages the assistant's menu at the head holds, in its order: set up now and then, not checked every day. */
-export const MENU_PAGES = ["routines", "kb", "machines", "settings"] as const;
-const IN_MENU = new Set<string>(MENU_PAGES);
-
-/** Splits the Pages group (and its More) into the grid's pages and the head menu's (MENU_PAGES, wherever they were arranged). */
-export function splitMenuPages(pages: NavPage[], more: NavPage[]): { gridPages: NavPage[]; gridMore: NavPage[]; menuPages: NavPage[] } {
-  const all = [...pages, ...more];
-  return {
-    gridPages: pages.filter((p) => !IN_MENU.has(p.k)),
-    gridMore: more.filter((p) => !IN_MENU.has(p.k)),
-    menuPages: MENU_PAGES.flatMap((k) => all.filter((p) => p.k === k)),
-  };
-}
 
 /** The pages as a row or two of icons, in the sidebar and a phone's drawer: one tap away like a list, a third of its height. */
 export function NavGrid({ showHubNotice, pages, more = [], activeKey, go, onNavigate }: { showHubNotice?: boolean; pages: NavPage[]; more?: NavPage[]; activeKey: string; go: GoFn; onNavigate?: () => void }) {

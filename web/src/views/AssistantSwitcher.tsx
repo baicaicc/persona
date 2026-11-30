@@ -48,9 +48,9 @@ export function switchAssistant(m: Manager, route: Route) {
   toast(t("sidebar.switched_to", { name: m.name }), "ok");
 }
 
-/** `pages`: the pages the menu holds as rows (Scheduled tasks, Knowledge, Machines, Settings: Sidebar.tsx MENU_PAGES),
+/** `pages`: the pages the menu holds as rows (Scheduled tasks, Knowledge, Machines, Settings: SidebarParts.tsx MENU_PAGES),
  *  `activeKey` the open one's key. */
-type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string };
+type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string; /** The folded sidebar's rail: the face alone opens the same menu. */ compact?: boolean };
 const NO_BADGES: Record<string, number> = {};
 const NO_PAGES: NavPage[] = [];
 
@@ -188,7 +188,7 @@ function useAssistantList(route: Route, badges: Record<string, number>, open: bo
   return { items, dialogs, asking, now };
 }
 
-const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges, pages = NO_PAGES, activeKey }: SwitcherProps & { badges: Record<string, number> }) {
+const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges, pages = NO_PAGES, activeKey, compact }: SwitcherProps & { badges: Record<string, number> }) {
   const menu = useMenu();
   const theme = useTheme();
   const roster = useRoster();
@@ -212,7 +212,7 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
     { k: "dark", label: t("sidebar.theme_dark"), icon: "moon" },
   ];
 
-  // the pages used now and then (Sidebar.tsx MENU_PAGES), right under the assistants; Settings is one of them
+  // the pages used now and then (SidebarParts.tsx MENU_PAGES), right under the assistants; Settings is one of them
   const pageRows: MenuItem[] = pages.map((p, i) => ({
     key: `page:${p.k}`,
     label: p.label,
@@ -250,17 +250,18 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   // so the sidebar still says where you are; what is not as usual (offline, connecting) still takes the line first
   const openPage = pages.find((p) => p.k === activeKey);
   const headClass = "flex max-w-full items-center gap-2.5 rounded-control p-1.5 text-left";
+  const face = me ? (
+    isDefaultAssistant ? (
+      <DefaultAssistantFace tone={linked ? tone : undefined} waiting={othersWaiting} />
+    ) : (
+      <AssistantAvatar id={me.id} name={me.name} isDefault={false} size={32} status={linked ? tone : undefined} waiting={othersWaiting} />
+    )
+  ) : (
+    <AppMark size={32} radius={8} className="shadow-hairline" />
+  );
   const headBody = (
     <>
-      {me ? (
-        isDefaultAssistant ? (
-          <DefaultAssistantFace tone={linked ? tone : undefined} waiting={othersWaiting} />
-        ) : (
-          <AssistantAvatar id={me.id} name={me.name} isDefault={false} size={32} status={linked ? tone : undefined} waiting={othersWaiting} />
-        )
-      ) : (
-        <AppMark size={32} radius={8} className="shadow-hairline" />
-      )}
+      {face}
       <span className="min-w-0">
         <span className="block truncate text-[13px] leading-tight font-medium text-ink">{name}</span>
         {quiet && openPage && (
@@ -295,11 +296,12 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
         aria-describedby={me ? statusId : undefined}
         data-assistant-switcher={me?.id ?? ""}
         aria-current={openPage ? "page" : undefined}
-        className={cx(headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", openPage ? "bg-hover-2" : menu.anchor && "bg-hover")}
+        title={compact ? [name, openPage?.label, quiet ? "" : assistantLine || connStatus(phase, online, total)].filter(Boolean).join(" · ") : undefined}
+        className={cx(compact ? "flex rounded-control p-0.5" : headClass, "transition-[background-color,transform] duration-100 hover:bg-hover active:scale-[0.98]", openPage ? "bg-hover-2" : menu.anchor && "bg-hover")}
       >
-        {headBody}
+        {compact ? face : headBody}
         {/* the menu is gone while the hub revokes this browser's token or makes an install code: the row says it is busy */}
-        {disconnect.busy || asking ? <Spinner size={12} /> : <Icon name="chevron" size={12} stroke={2} className={cx("shrink-0 text-ink-3 transition-transform duration-200", menu.anchor && "rotate-180")} />}
+        {compact ? null : disconnect.busy || asking ? <Spinner size={12} /> : <Icon name="chevron" size={12} stroke={2} className={cx("shrink-0 text-ink-3 transition-transform duration-200", menu.anchor && "rotate-180")} />}
       </button>
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} width={hasAssistant ? ASSISTANT_MENU_WIDTH.roster : ASSISTANT_MENU_WIDTH.product} header={hasAssistant ? t("sidebar.assistants") : t("sidebar.appearance")} items={items} />}
       {disconnect.dialog}
