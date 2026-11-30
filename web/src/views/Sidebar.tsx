@@ -36,7 +36,7 @@ import { agentKey, isSpacePinned, pinnedSessions } from "../lib/pins";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { recentConversations } from "../lib/conversation-origins";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
-import { setRecentMore, useRecentCount, useRecentMore } from "../lib/sidebar-recent";
+import { useRecentCount } from "../lib/sidebar-recent";
 import { countsLabel, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
 import { resolveSidebarDirections, sidebarConversations, SidebarDirectionsSection, type SidebarDirectionEntry } from "./SidebarDirections";
 import { conversationPage } from "../lib/conversation-page";
@@ -312,8 +312,6 @@ function GlideHighlight({ box }: { box: ReturnType<typeof glideStore> }) {
   return <span aria-hidden data-glide className="pointer-events-none absolute rounded-[7px] bg-hover" style={glideStyle(at, on, EASE, snap)} />;
 }
 
-/** Recent's Show more / Show less, as the Agents block's Recent (not running) draws its own. */
-const MORE_BUTTON = "whitespace-nowrap rounded-[7px] px-2 py-1 text-left text-[12px] text-ink-3 hover:text-ink-2 [@media(pointer:coarse)]:min-h-11";
 
 const NO_CONVERSATIONS: Session[] = [];
 
@@ -373,12 +371,11 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     [leaders, assistant?.main, assistant?.background_supervisor, allConversations, directionNames, baseCounts],
   );
   const recentCount = useRecentCount();
-  const recentMore = useRecentMore();
   const ownChats = recentConversations(allConversations, assistant?.main, leaders, assistant?.background_supervisor, assistant?.recent_task_chats === true, assistant?.conversation_order);
   const [arranging, setArranging] = useState(false);
-  const recent = ownChats.slice(0, recentCount * (1 + recentMore));
-  const recentLeft = ownChats.length - recent.length;
-  const recentLess = recentMore > 0 && ownChats.length > recentCount;
+  // the newest few (the setting's count); the rest are one click away under All chats, with its count: no Show more
+  // row repeating what that row says
+  const recent = ownChats.slice(0, recentCount);
   const plans = useFeed((s) => s.plans);
   useEffect(() => { if (active && assistant?.main) void loadFeed(assistant.main); }, [active, assistant?.main, manager]);
   const counts = useMemo(() => {
@@ -435,22 +432,6 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} hint={directionHint(counts.get(c.session_id), t) || undefined} hintFull keepTrailing showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />
   );
 
-  // Recent's Show more / Show less, under its rows with or without the Recent level
-  const recentMoreButtons = (recentLeft > 0 || recentLess) && (
-    <div className="relative z-10 flex flex-wrap">
-      {recentLeft > 0 && (
-        <button type="button" onClick={() => setRecentMore(recentMore + 1)} className={MORE_BUTTON}>
-          {t("sidebar.show_more", { count: Math.min(recentCount, recentLeft) })}
-        </button>
-      )}
-      {recentLess && (
-        <button type="button" onClick={() => setRecentMore(0)} className={MORE_BUTTON}>
-          {t("sidebar.show_less")}
-        </button>
-      )}
-    </div>
-  );
-
   return (
     <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
@@ -482,11 +463,13 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} /></Suspense>
         {sections
           .filter((g) => g.id && g.pages.length > 0)
-          .map((g) => <PageGroup showHubNotice={active} key={g.id} group={g} more={[]} first={false} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}
+          .map((g) => <PageGroup showHubNotice={active} key={g.id} group={g} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}
 
         {chats && (
           <Section
             top
+            // right under the Pages grid, which ends in its own room: no section gap over it
+            first
             title={t("sidebar.persona_chats")}
             folded={personaFolded}
             onToggle={togglePersona}
@@ -509,7 +492,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               </>
             }
           >
-            <div className="sidebar-indent">
+            {/* one list of chats starts at the title's edge; with 常驻 chats the two subgroups sit a level in */}
+            <div className={directions.length > 0 ? "sidebar-indent" : undefined}>
               <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
               {arranging ? ownChats.length > 0 && (
                 <Suspense fallback={null}>
@@ -519,7 +503,6 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                 // with no 常驻 chats there is one list: no Recent level over it, its rows one indent in like the section's
                 <>
                   {recent.map(recentRow)}
-                  {recentMoreButtons}
                 </>
               ) : (
                 <>
@@ -527,7 +510,6 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   <Collapse open={!recentFolded} sidebarFold>
                     <div className="sidebar-indent" inert={recentFolded || undefined}>
                       {recent.map(recentRow)}
-                      {recentMoreButtons}
                     </div>
                   </Collapse>
                 </>
@@ -630,26 +612,25 @@ export function AgentsList({ route, onNewAgent, workspaceActions }: { route: Rou
   );
 }
 
-/** A group of the sidebar's pages (Pages, or a group #9071 brought: an extension's or the user's own), folding under
- *  its own title (#2524), each fold kept apart; Pages ends with More. */
-function PageGroup({ showHubNotice, group, more, first, reg, hover, activeKey, go }: { showHubNotice: boolean; group: PageSection<NavPage>; more: NavPage[]; first: boolean; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn }) {
-  const [folded, toggle] = useFolded(group.id ? `pages:${group.id}` : "pages", false, { all: false, holds: more.some((p) => p.k === activeKey) });
+/** A group of pages #9071 brought (an extension's or the user's own), folding under its own title (#2524), each fold
+ *  kept apart. The Pages themselves are the grid (NavGrid) and the head's menu. */
+function PageGroup({ showHubNotice, group, reg, hover, activeKey, go }: { showHubNotice: boolean; group: PageSection<NavPage>; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn }) {
+  const [folded, toggle] = useFolded(`pages:${group.id}`, false, { all: false });
   return (
-    <Section top title={group.title ?? t("sidebar.pages")} folded={folded} onToggle={toggle} right={folded ? <PagesTally pages={[...group.pages, ...more]} /> : undefined} first={first}>
+    <Section top title={group.title ?? t("sidebar.pages")} folded={folded} onToggle={toggle} right={folded ? <PagesTally pages={group.pages} /> : undefined}>
       {group.pages.map((p) => (
         <Fragment key={p.k}>
           <NavRow {...p} reg={reg} hover={hover} active={activeKey === p.k} go={go} />
           {showHubNotice && p.k === "settings" && <HubNoticeLine />}
         </Fragment>
       ))}
-      {more.length > 0 && <MorePages more={more} reg={reg} hover={hover} activeKey={activeKey} go={go} />}
     </Section>
   );
 }
 
-/** How many columns the page grid has for `n` pages: one row up to 5, then two even rows (8 → 4 + 4), at most 5 to a row. */
+/** How many columns the page grid has for `n` pages: one row up to 6, then two even rows (8 → 4 + 4), at most 6 to a row. */
 export function navGridColumns(n: number): number {
-  return Math.max(1, n <= 5 ? n : Math.min(5, Math.ceil(n / 2)));
+  return Math.max(1, n <= 6 ? n : Math.min(6, Math.ceil(n / 2)));
 }
 
 /** The pages the assistant's menu at the head holds, in its order: set up now and then, not checked every day. */
@@ -721,40 +702,6 @@ export function NavGrid({ showHubNotice, pages, more = [], activeKey, go, onNavi
       )}
       {menu && <Menu anchor={menu} onClose={() => setMenu(null)} align="right" width={220} header={t("sidebar.more_pages")} items={morePagesMenu(more, activeKey, onNavigate)} />}
     </nav>
-  );
-}
-
-/**
- * "More" at the end of the pages (#5026): the ones put away in Settings › General › Sidebar, and the extensions' pages past
- * the list's share of them. Folded by default; it opens by itself while one of its pages is open, and a count on one
- * of them shows as a dot on the row, so nothing waiting there goes unseen.
- */
-function MorePages({ more, reg, hover, activeKey, go }: { more: NavPage[]; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn }) {
-  const [folded, toggle] = useFolded("pages-more", true, { all: false, holds: more.some((p) => p.k === activeKey) });
-  const counted = more.filter((p) => p.badge !== undefined);
-  const moreLabel = t("sidebar.more_pages_count", { count: more.length });
-  const countedTitle = counted.map(pageLabel).join(t("sidebar.list_separator"));
-  return (
-    <>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={!folded}
-        aria-label={moreLabel}
-        title={countedTitle || moreLabel}
-        className="touch-hit relative z-10 flex w-full items-center gap-2 rounded-[7px] px-2 sidebar-row text-left transition-[background-color,transform] duration-150 hover:bg-hover active:scale-[0.98] [@media(pointer:coarse)]:min-h-11"
-      >
-        <span className="text-ink-3"><Icon name="more" size={14} stroke={1.8} /></span>
-        <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">{t("sidebar.more_pages")}</span>
-        {folded && counted.length > 0 && <span aria-hidden className={cx("size-1.5 rounded-full", DOT_CLASS[counted[0].badgeTone ?? "accent"])} />}
-        <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
-      </button>
-      <Collapse open={!folded} sidebarFold>
-        <div className="flex flex-col gap-px sidebar-indent" inert={folded || undefined}>
-          {more.map((p) => <NavRow key={p.k} {...p} reg={reg} hover={hover} active={activeKey === p.k} go={go} />)}
-        </div>
-      </Collapse>
-    </>
   );
 }
 
@@ -1754,6 +1701,10 @@ const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }
   );
 });
 
+/** The chips' line fades out at its end, so one cut by the sidebar's edge reads as more to scroll to; the room after the
+ *  last chip keeps a line that fits clear of the fade. */
+const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
+
 /** Quick filters describe the visible inventory; an empty Lark filter is never offered. */
 const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { selection: AgentFilter; counts: FilterCounts; onChoose: (f: AgentFilter) => void }) {
   const keys = shownFilters(selection, counts);
@@ -1765,7 +1716,7 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { sel
   if (keys.length < 2 && !showBotmuxChip) return null;
   return (
     // one line that scrolls sideways, as the phone's chips do, never a second row under the title
-    <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1">
+    <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
       {keys.length > 1 && <div role="radiogroup" aria-label={t("sidebar.quick_filters")} className="contents">
       {keys.map((k) => {
         const f = AGENT_FILTERS.find((x) => x.key === k)!;
@@ -1792,6 +1743,7 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { sel
       })}
       </div>}
       {showBotmuxChip && <Suspense fallback={null}><BotmuxModeChip mode={botmuxMode} disabled={!editable} /></Suspense>}
+      <span aria-hidden className="w-4 shrink-0" />
     </div>
   );
 });

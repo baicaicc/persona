@@ -490,6 +490,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const stateMark = <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} />;
   // an Agent's own row (not a Persona chat's): the one-line list of the phone's Compact List
   const thin = showState && !s.assistant;
+  // a Persona chat's row (the sidebar's chat mark, the same on every row): no mark before its title, its working arc or
+  // unread dot at the end as an Agent row's state
+  const chatRow = !showState && icon === "chat";
   // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by, the code
   // gives way first when the row is narrow
   const after = prefix ? <span className={cx(prefixClass, "shrink-[20]")}>{prefix}</span> : null;
@@ -551,7 +554,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           and its state's mark at the end; a row without the agent's mark keeps the state in its own slot at the start */}
       {thin ? (
         <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
-      ) : (
+      ) : chatRow ? null : (
         <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
       )}
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
@@ -671,6 +674,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {pendingCount > 0 && <span className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums", aside)}>{pendingCount}</span>}
       {/* the state at the very end, in one column down the list; a plain idle Agent shows none (only what is not as usual) */}
       {thin && <span className={cx("flex size-3.5 shrink-0 items-center justify-center", aside)}>{st === "idle" && !awaiting && !finished && !leadActive && phase !== "error" ? null : stateMark}</span>}
+      {chatRow && <span className="flex size-3.5 shrink-0 items-center justify-center">{st === "working" || unseen || leadActive ? stateMark : null}</span>}
     </RowTag>
   );
   if (!onMenu) return link;
