@@ -250,7 +250,7 @@ describe("the paged list's Filter", () => {
 
 describe("the ⋯ menu's direct switches (#14398)", () => {
   const sessions: Session[] = [{ machine_id: "mac", session_id: "a", title: "旧会话", cwd: "/code/a", status: "idle", state: "idle", updated_at: "2026-01-01T01:00:00Z" }];
-  const hub = (settings: { sort_by_activity?: boolean; show_filter?: boolean }) => vi.fn((url: string, init?: RequestInit) => {
+  const hub = (settings: { sort_by_activity?: boolean; show_filter?: boolean; sort?: string; grouping?: string }) => vi.fn((url: string, init?: RequestInit) => {
     const path = new URL(url, "http://x").pathname;
     if (path === "/api/v1/agents/display-settings") return json({ show_botmux: true, configured: true, ...settings, ...(init?.body ? JSON.parse(String(init.body)) : {}) });
     return json(path === "/api/v1/sessions" ? { sessions } : { machines: [{ id: "mac", name: "工作电脑", online: true }] });
