@@ -339,6 +339,9 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const { phase, online, total, main: mainConversation, sections, more } = useNavPages();
   // the pages used now and then are rows of the assistant's menu at the head; the grid keeps the ones checked every day
   const { gridPages, gridMore, menuPages } = useMemo(() => splitMenuPages(sections.find((g) => !g.id)?.pages ?? [], more), [sections, more]);
+  // the built-in pages are a fixed few (icons); the extensions' pages grow with what is installed (rows)
+  const builtInPages = useMemo(() => gridPages.filter((p) => !p.k.startsWith("p:")), [gridPages]);
+  const extensionPages = useMemo(() => gridPages.filter((p) => p.k.startsWith("p:")), [gridPages]);
   const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
   // a phone's drawer has the pages as two rows of icons, so its first screen reaches the Agents (#1996)
   const narrow = useMedia(NARROW);
@@ -474,7 +477,14 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         <div ref={track} data-row-scroller data-sidebar-scroller className="relative min-h-0 flex-1 -mx-2.5 overflow-y-auto overscroll-contain px-2.5 pb-3">
         {highlight}
         {/* Pages are a grid of icons, on a wide screen as in a phone's drawer; every other group (#9071) is a section */}
-        <NavGrid showHubNotice={active} pages={gridPages} more={gridMore} activeKey={activeKey} go={go} onNavigate={onNavigate} />
+        <NavGrid showHubNotice={active} pages={builtInPages} more={gridMore} activeKey={activeKey} go={go} onNavigate={onNavigate} />
+        {/* extensions' pages (there may be any number) as rows under the built-in icons: each its own line with its whole
+            name and its count at the end, so a new one adds a line instead of crowding the icons or hiding in More */}
+        {extensionPages.length > 0 && (
+          <div className="mb-1 flex flex-col gap-px">
+            {extensionPages.map((p) => <NavRow key={p.k} {...p} reg={reg} hover={hover} active={activeKey === p.k} go={go} />)}
+          </div>
+        )}
         <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} /></Suspense>
         {sections
           .filter((g) => g.id && g.pages.length > 0)
