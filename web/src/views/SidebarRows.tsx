@@ -60,7 +60,7 @@ import { needsYouAutoOpen } from "../lib/needs-you-auto-open";
 import type { UIColor } from "../lib/extension-ui-v6";
 import { deliverySummary } from "../lib/undelivered";
 
-// The main conversation is an icon at the sidebar's head (#web-uiux-1130): the home symbol beside the assistant's name,
+// The main conversation is an icon at the sidebar's head: the home symbol beside the assistant's name,
 // its waiting count a badge on it, its state a mark when nothing waits. The shortcut is in its tooltip, not on the row.
 // Its menu (Copy session ID, End…: iOS's long press on the main row) opens on a right click or the menu key.
 // Memoized like SessionRow: a push that leaves the main conversation as it was does not render it again.
@@ -440,10 +440,11 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const hasTabAssociation = !!(s.slot_id?.trim() || s.tab_id?.trim());
   const primaryTab = sessionDisplayTab(s, preferTab);
   const associatedTab = hasTabAssociation && !primaryTab ? tabLabel(s) : "";
-  const tabIdentity = associatedTab ? t("sidebar.tab_named", { label: associatedTab }) : "";
-  // A structural tab row keeps its old plain-text fallback, but only a real association earns the localized identity.
+  // A structural tab row keeps its old plain-text fallback.
   const structuralTabHint = !hasTabAssociation && tabFallback || (tab && !primaryTab ? tabLabel(s) : "");
-  const tail = [hintFull ? hint : "", tabIdentity || structuralTabHint].filter(Boolean).join(" · ");
+  // the tab an Agent is associated with is in its hover card, not the row's end: capped beside the source mark it only
+  // ever read as one character and an ellipsis ("标…"), and it took the title's room
+  const tail = [hintFull ? hint : "", structuralTabHint].filter(Boolean).join(" · ");
   // Settings › Appearance › show details on agent rows (#2430): a second line under an agent's title — folder · model · context · age
   const details = useAgentDetails();
   const withDetail = details && showState && !s.assistant;
@@ -649,7 +650,8 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {origin && <OriginMark origin={origin} size={16} className={aside} session={s} />}
       {/* the row's ⋯ takes the end on hover: what is there steps aside instead of showing half under it */}
       {tail && <span className={cx(hintFull ? "min-w-0 shrink-[20] truncate tabular-nums" : "max-w-[72px] min-w-6 shrink-[20] truncate", "text-[11px] text-ink-3", hintAside)}>{tail}</span>}
-      {source && <SourceTag s={s} className={aside} />}
+      {/* the row's end says one thing: what waits on you when something does, else where it was opened */}
+      {source && pendingCount === 0 && <SourceTag s={s} className={aside} />}
       {pendingCount > 0 && <span className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums", aside)}>{pendingCount}</span>}
     </RowTag>
   );
