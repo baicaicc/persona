@@ -28,7 +28,7 @@ import { useFolded } from "../lib/use-folded";
 import { stateCount, type WaitReason } from "../lib/state-labels";
 import { neverConnected } from "../lib/add-computer";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
-import { SessionRow, ShellRow } from "./SidebarRows";
+import { InGroupFill, SessionRow, ShellRow } from "./SidebarRows";
 import { WindowedRows } from "./WindowedRows";
 import { workspacePinTime, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";
@@ -640,7 +640,8 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
 // the size, the weight and the room above say the level. `muted`: a quiet group's title (Idle spaces) in grey.
 /** A group's Agents on one rounded fill a step off the sidebar (white in light, a shade up in dark), with no frame and no
  *  rules between the rows: the phone's grouped list, which tells the groups apart without the boxes a card draws. */
-export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-card bg-surface p-1";
+// Its corners are concentric with the rows' highlight inside it: the rows' 7 px radius plus its 4 px padding.
+export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p-1";
 
 function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
   const mutes = useStore((st) => st.mutes);
@@ -657,7 +658,9 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
       </div>
       <Collapse open={!folded} sidebarFold>
         {/* Idle spaces holds workspaces, each on its own fill: no fill around them */}
-        <div className={muted ? "flex flex-col gap-px" : GROUP_FILL} inert={folded || undefined}>{children}</div>
+        <InGroupFill.Provider value={!muted}>
+          <div className={muted ? "flex flex-col gap-px" : GROUP_FILL} inert={folded || undefined}>{children}</div>
+        </InGroupFill.Provider>
       </Collapse>
     </div>
   );
