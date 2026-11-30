@@ -118,5 +118,11 @@
   "agents": "Agents",
   "usage_other": "近 7 天：{calls} 次调用 · {tokens} tokens",
   "usage_failures_other": "失败 {failures} 次",
-  "usage_detail": "近 7 天（UTC）：输入 {input}、输出 {output}、缓存写入 {cache_write}、缓存读取 {cache_read} tokens，失败 {failures} 次。显示的 tokens 数量为输入、输出与缓存写入之和，不包含缓存读取。"
+  "usage_detail": "近 7 天（UTC）：输入 {input}、输出 {output}、缓存写入 {cache_write}、缓存读取 {cache_read} tokens，失败 {failures} 次。显示的 tokens 数量为输入、输出与缓存写入之和，不包含缓存读取。",
+  "origin": "当前来源",
+  "jump_purpose": "前往来源设置",
+  "jump_agent": "打开 {agent} 设置",
+  "jump_providers": "打开模型供应商",
+  "local_config_warning_title": "本地配置提示",
+  "follow_default_resolved": "跟随默认（{detail}）"
 }

@@ -19,11 +19,22 @@ internal fun modelPurposeGroups(res: Resources, purposes: List<ModelPurpose>, pr
 }
 
 /** What is in effect, piece by piece (`ModelPurpose.summaryParts` in words of [res]): the provider's name, the model, the effort. */
-internal fun summaryWords(res: Resources, purpose: ModelPurpose, providers: List<ModelProvider>): List<String> = listOfNotNull(
-    purpose.effective.provider?.takeIf { it.isNotBlank() }?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id },
-    purpose.effective.model?.takeIf { it.isNotBlank() },
-    purpose.effective.effort?.takeIf { it.isNotBlank() }?.let { res.getString(R.string.settings_src_model_effort_summary, it) },
-)
+internal fun summaryWords(res: Resources, purpose: ModelPurpose, providers: List<ModelProvider>): List<String> {
+    val resolved = purpose.effectiveResolved
+    if (resolved != null) {
+        val provider = resolved.providerName?.takeIf(String::isNotBlank)
+            ?: resolved.provider?.takeIf(String::isNotBlank)?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id }
+        val model = resolvedModelDisplay(resolved)
+        val effort = resolved.effort?.takeIf(String::isNotBlank)?.let { res.getString(R.string.settings_src_model_effort_summary, it) }
+        val words = listOfNotNull(provider, model, effort)
+        if (words.isNotEmpty()) return words
+    }
+    return listOfNotNull(
+        purpose.effective.provider?.takeIf { it.isNotBlank() }?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id },
+        purpose.effective.model?.takeIf { it.isNotBlank() },
+        purpose.effective.effort?.takeIf { it.isNotBlank() }?.let { res.getString(R.string.settings_src_model_effort_summary, it) },
+    )
+}
 
 /** A use of Agents the hub lets the user set apart (Lark /agent, the AI twin): it has fields of its own and follows
  *  Agents while they are empty. Other uses of a category have no fields and stay read-only. */
@@ -40,16 +51,23 @@ internal fun agentsOverrideMode(res: Resources, purpose: ModelPurpose): String? 
 /** How many lines a purpose's row may take: three for what is in effect, and room for what it is for when the hub says so. */
 internal fun purposeSubtitleLines(purpose: ModelPurpose): Int = if (purpose.about != null) 6 else 3
 
-/** A purpose's row: what it is for (#5086, the hub's sentence), what is in effect, then the hub's status or where it inherits from. */
-internal fun purposeSubtitle(res: Resources, purpose: ModelPurpose, catalog: ModelCatalog): String = listOfNotNull(
-    purpose.about,
-    summaryWords(res, purpose, catalog.providers).joinToString(res.getString(R.string.settings_src_model_summary_separator))
-        .ifEmpty { res.getString(R.string.settings_src_state_not_configured) },
-    agentsOverrideMode(res, purpose),
-    purpose.status?.takeIf { it.isNotBlank() } ?: purpose.inheritedFrom?.takeIf { it.isNotBlank() && !agentsOverride(purpose) }?.let { from ->
-        res.getString(R.string.settings_src_model_follows, catalog.purposes.firstOrNull { it.id == from }?.displayName ?: from)
-    },
-).joinToString("\n")
+/** A purpose's row: what it is for (#5086, the hub's sentence), what is in effect, then the hub's warning, status, or origin. */
+internal fun purposeSubtitle(res: Resources, purpose: ModelPurpose, catalog: ModelCatalog): String {
+    val resolved = purpose.effectiveResolved
+    val warning = resolved?.warning?.takeIf(String::isNotBlank)
+    val origin = resolved?.originLabel?.takeIf(String::isNotBlank)
+    return listOfNotNull(
+        purpose.about,
+        summaryWords(res, purpose, catalog.providers).joinToString(res.getString(R.string.settings_src_model_summary_separator))
+            .ifEmpty { res.getString(R.string.settings_src_state_not_configured) },
+        agentsOverrideMode(res, purpose),
+        warning ?: purpose.status?.takeIf { it.isNotBlank() }
+            ?: origin?.takeIf { !agentsOverride(purpose) }
+            ?: purpose.inheritedFrom?.takeIf { it.isNotBlank() && !agentsOverride(purpose) }?.let { from ->
+                res.getString(R.string.settings_src_model_follows, catalog.purposes.firstOrNull { it.id == from }?.displayName ?: from)
+            },
+    ).joinToString("\n")
+}
 
 internal data class ProviderOption(val id: String, val label: String)
 
@@ -173,10 +191,15 @@ internal data class ModelPurposeState(
     val picksModel: Boolean get() = listProvider.isNotEmpty() && models.provider == listProvider &&
         (modelList?.models?.isNotEmpty() == true || (models.loading && !models.loaded))
 
-    /** What an empty "Model" runs: the model inherited while the provider is too, else the provider's default. */
+    /** What an empty "Model" runs: the model inherited while the provider is too, else the CLI/provider default. */
     val defaultModelDetail: String? get() {
+        val resolved = purpose?.effectiveResolved
+        if (resolved != null && draft.provider.isEmpty() && purpose?.override?.model.isNullOrBlank()) {
+            resolvedModelDisplay(resolved)?.let { return it }
+        }
         val inherited = purpose?.effective?.model?.takeIf { draft.provider.isEmpty() && purpose?.override?.model.isNullOrBlank() && it.isNotBlank() }
         if (inherited != null) return inherited
+        localCliModelDisplay(modelList?.localDefault)?.let { return it }
         val default = modelList?.models?.firstOrNull { it.isDefault } ?: return null
         return default.resolved?.takeIf { it.isNotBlank() } ?: default.label
     }

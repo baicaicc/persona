@@ -719,4 +719,96 @@ class ModelProfilesScreenTest {
         rule.onNodeWithText("Main chat").assertIsDisplayed()
         rule.onNodeWithText(rule.activity.getString(R.string.settings_model_profiles_title)).assertDoesNotExist()
     }
+
+    @Test fun detailAndEditorShowResolvedTiersPurposesAndFilteredEfforts() {
+        val codexProvider = ModelProvider("launcher.codex", "Codex", kind = "launcher")
+        val allProviders = providers + codexProvider
+        val catalogPurposes = listOf(
+            ModelPurpose(
+                id = "assistant",
+                name = "Main chat",
+                group = "Everyday uses",
+                kind = "launcher",
+                machineId = "mac",
+                fields = listOf("provider", "model", "effort"),
+                effective = ModelBinding(provider = "launcher.codex", model = "gpt-6.2-sol", effort = "high"),
+            ),
+        )
+        val profile = ModelProfile(
+            id = "performance",
+            name = "Performance",
+            description = "Resolved profile",
+            active = true,
+            purposes = mapOf("assistant" to ModelBinding(provider = "launcher.codex")),
+            tiers = mapOf("strong" to ModelProfileTier(launcher = "codex", description = "Complex work")),
+            purposesResolved = mapOf(
+                "assistant" to ResolvedBinding(
+                    provider = "launcher.codex",
+                    providerName = "Codex",
+                    model = "gpt-6.2-sol",
+                    modelName = "GPT-6.2 Sol",
+                    effort = "high",
+                    originLabel = "Local Codex config (~/.codex/config.toml)",
+                    modelEfforts = listOf("medium", "high"),
+                ),
+            ),
+            tiersResolved = mapOf(
+                "strong" to ResolvedBinding(
+                    provider = "launcher.codex",
+                    providerName = "Codex",
+                    model = "gpt-6.2-sol",
+                    modelName = "GPT-6.2 Sol",
+                    effort = "medium",
+                    originLabel = "Follows Codex default",
+                    modelEfforts = listOf("medium", "high"),
+                ),
+            ),
+        )
+        val api = object : ModelConfiguration {
+            override suspend fun catalog() = ModelCatalog(catalogPurposes, allProviders)
+            override suspend fun purpose(id: String) = ModelPurposeDetail(catalogPurposes.first(), allProviders)
+            override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft) = ModelPurposeSave.Conflict
+            override suspend fun providerModels(provider: String, refresh: Boolean, machine: String?) = ProviderModels(
+                agent = "codex",
+                machine = "mac",
+                models = listOf(
+                    AgentModel("gpt-6.2-sol", "GPT-6.2 Sol", isDefault = true, efforts = listOf("medium", "high"), defaultEffort = "high"),
+                ),
+                localDefault = LocalCLIDefault(model = "gpt-6.2-sol", modelName = "GPT-6.2 Sol", effort = "high"),
+            )
+            override suspend fun profiles() = ModelProfilesView(revision = 1, active = "performance", profiles = listOf(profile))
+        }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalManagerRoster provides null) {
+                PersonaTheme(darkTheme = false, reduceMotion = true) {
+                    ModelConfigurationPage(api, onBack = {}, onPurpose = { _, _ -> })
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("model-profile-row-performance").performClick()
+        rule.waitForIdle()
+
+        // Detail screen displays server-resolved tier/purpose models and origins.
+        rule.onNodeWithText("Follows Codex default", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Local Codex config (~/.codex/config.toml)", substring = true).assertIsDisplayed()
+        rule.onAllNodesWithText("GPT-6.2 Sol (gpt-6.2-sol)", substring = true).assertCountEquals(2)
+
+        // Opening editor -> purpose effort picker filters supported efforts and labels Follow default with High.
+        rule.onNodeWithTag("model-profile-edit-button").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText(rule.activity.getString(R.string.settings_src_model_effort)).onFirst().performClick()
+        rule.waitForIdle()
+
+        val followHigh = rule.activity.getString(
+            R.string.settings_model_profiles_purpose_follow_default_value,
+            rule.activity.getString(R.string.settings_model_profiles_effort_high),
+        )
+        rule.onNodeWithText(followHigh).assertIsDisplayed()
+        rule.onNodeWithText(rule.activity.getString(R.string.settings_model_profiles_effort_medium)).assertIsDisplayed()
+        rule.onAllNodesWithText(rule.activity.getString(R.string.settings_model_profiles_effort_low)).assertCountEquals(0)
+        rule.onAllNodesWithText(rule.activity.getString(R.string.settings_model_profiles_effort_max)).assertCountEquals(0)
+    }
 }

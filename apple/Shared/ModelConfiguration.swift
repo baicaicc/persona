@@ -18,6 +18,38 @@ nonisolated struct ModelBinding: Codable, Hashable, Sendable {
     }
 }
 
+/// Concrete resolved provider, model, thinking effort, origin, and local config notice from the hub.
+nonisolated struct ResolvedBinding: Codable, Hashable, Sendable {
+    var provider: String?
+    var providerName: String?
+    var model: String?
+    var modelName: String?
+    var effort: String?
+    var originKind: String?
+    var originLabel: String?
+    var originFile: String?
+    var jumpTarget: String?
+    var warning: String?
+    var warningTarget: String?
+    var ignoredModel: String?
+    var suggestedModel: String?
+    var modelEfforts: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case provider, model, effort, warning
+        case providerName = "provider_name"
+        case modelName = "model_name"
+        case originKind = "origin_kind"
+        case originLabel = "origin_label"
+        case originFile = "origin_file"
+        case jumpTarget = "jump_target"
+        case warningTarget = "warning_target"
+        case ignoredModel = "ignored_model"
+        case suggestedModel = "suggested_model"
+        case modelEfforts = "model_efforts"
+    }
+}
+
 nonisolated struct ModelUse: Codable, Hashable, Sendable {
     var name: String
 }
@@ -33,6 +65,7 @@ nonisolated struct ModelPurpose: Codable, Hashable, Identifiable, Sendable {
     var machineID: String?
     var override: ModelBinding
     var effective: ModelBinding
+    var effectiveResolved: ResolvedBinding? = nil
     var revision: Int
     var inheritedFrom: String?
     var status: String?
@@ -54,6 +87,7 @@ nonisolated struct ModelPurpose: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, group, kind, parent, override, effective, revision, status, limit, fields, uses, runtimes, description, candidates
         case categoryID = "category_id"
+        case effectiveResolved = "effective_resolved"
         case machineID = "machine_id", inheritedFrom = "inherited_from", providerIDs = "provider_ids"
     }
 

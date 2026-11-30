@@ -470,4 +470,7 @@
     <string name="settings_src_mail_outlook_copy_redirect">复制回调地址</string>
     <string name="settings_src_mail_outlook_copied">已复制回调地址</string>
     <string name="settings_src_mail_outlook_steps">Outlook 登录用你自己在 Microsoft Entra 注册的应用（免费，注册一次，这个 hub 以后都用它）：\n1. 用微软账号打开 entra.microsoft.com，「应用注册」→「新注册」；\n2. 支持的帐户类型选「任何组织目录中的帐户和个人 Microsoft 帐户」；\n3. 重定向 URI 平台选「公共客户端/本机(移动和桌面)」，填上面这个地址；\n4. 「身份验证」里把「允许公共客户端流」设为「是」；\n5. 「API 权限」添加 IMAP.AccessAsUser.All 和 SMTP.Send（委托的权限）；\n6. 把「概述」页的「应用程序(客户端) ID」填到这里。\n详细步骤见说明文档 docs/extensions/mail.md「Outlook 接入方式」。</string>
+    <string name="settings_src_model_origin">来源</string>
+    <string name="settings_src_model_open_origin">打开配置</string>
+    <string name="settings_src_model_follow_default_value">跟随默认（%1$s）</string>
 </resources>

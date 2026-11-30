@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -752,11 +753,19 @@ func (s *Service) modelProfilesLocked(ctx context.Context) (modelProfiles, error
 // choice, for core design and implementation; dev: the Agents', for development, debugging and research), each
 // answering to its older name too (strong, standard), as a migrated one does.
 func (s *Service) captureModels(ctx context.Context) (map[string]ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
+	return s.captureModelsWithOptions(ctx, false)
+}
+
+func (s *Service) captureModelsWithOptions(ctx context.Context, pinResolved bool) (map[string]ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
 	stored, err := s.readStoredLaunchers(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	ctx = withManagedSnapshot(ctx, stored)
+	var providers []ModelProvider
+	if pinResolved {
+		providers = s.modelProviders(ctx)
+	}
 	purposes := map[string]ModelBinding{}
 	used := map[string]bool{}
 	tiers := map[string]ModelTier{}
@@ -777,6 +786,34 @@ func (s *Service) captureModels(ctx context.Context) (map[string]ModelBinding, m
 				b.Provider = provider
 			}
 		}
+		var resolvedModel, resolvedEffort string
+		if pinResolved {
+			resolvedModel, resolvedEffort = s.resolveConcreteModelAndEffort(ctx, effective, true, stored)
+			if b.Provider == "" && effective.Provider != "" {
+				b.Provider = effective.Provider
+			}
+			if b.Model == "" && resolvedModel != "" {
+				b.Model = resolvedModel
+			}
+			kind := ""
+			for _, purpose := range modelPurposes {
+				if purpose.ID == id {
+					kind = purpose.Kind
+					break
+				}
+			}
+			var effProv *ModelProvider
+			for i := range providers {
+				if providers[i].ID == effective.Provider {
+					effProv = &providers[i]
+					break
+				}
+			}
+			allowedEfforts := effortLevelsForPurpose(kind, effProv, "")
+			if b.Effort == "" && resolvedEffort != "" && slices.Contains(allowedEfforts, resolvedEffort) {
+				b.Effort = resolvedEffort
+			}
+		}
 		purposes[id] = b
 		name, ok := strings.CutPrefix(effective.Provider, "launcher.")
 		if !ok {
@@ -786,10 +823,14 @@ func (s *Service) captureModels(ctx context.Context) (map[string]ModelBinding, m
 		tier := map[string]string{"assistant": "core", "agent.new": "dev"}[id]
 		if tier != "" {
 			model := effective.Model
-			if !proto.ValidModelID(model) {
+			effort := effective.Effort
+			if pinResolved {
+				model = resolvedModel
+				effort = cmp.Or(effective.Effort, resolvedEffort)
+			} else if !proto.ValidModelID(model) {
 				model = "" // configured before #1644 held models to the rule: the launcher's default, as applyModel runs it
 			}
-			tiers[tier] = ModelTier{Launcher: name, Model: model, Effort: effective.Effort,
+			tiers[tier] = ModelTier{Launcher: name, Model: model, Effort: effort,
 				Description: i18n.T(l, "assistant-model_profiles.tier_"+tier), Aliases: seededTierAliases(tier)}
 		}
 	}

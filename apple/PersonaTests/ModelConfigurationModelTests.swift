@@ -429,4 +429,66 @@ struct ModelConfigurationModelTests {
             _ = try await hub.client.discoverSavedProviderModels(name: "broken")
         }
     }
+
+    @Test func resolvedBindingsAndLocalDefaultDecodeAndFilterEffortsBySelectedModel() throws {
+        let json = #"""
+        {
+          "purpose": {
+            "id": "assistant",
+            "name": "Main Chat",
+            "group": "Default",
+            "kind": "launcher",
+            "override": {},
+            "effective": {"provider": "launcher.codex"},
+            "effective_resolved": {
+              "provider": "launcher.codex",
+              "provider_name": "Codex",
+              "model": "gpt-6.2-sol",
+              "model_name": "GPT-6.2 Sol",
+              "effort": "high",
+              "origin_kind": "local_cli",
+              "origin_label": "Codex local config (~/.codex/config.toml)",
+              "jump_target": "agent:codex",
+              "warning": "Ignored invalid local model",
+              "warning_target": "agent:codex",
+              "model_efforts": ["low", "high"]
+            },
+            "revision": 2,
+            "fields": ["provider", "model", "effort"]
+          },
+          "providers": [{"id": "launcher.codex", "name": "Codex", "kind": "launcher"}]
+        }
+        """#
+        let detail = try JSON.decoder.decode(ModelPurposeDetail.self, from: Data(json.utf8))
+        #expect(detail.purpose.effectiveResolved?.model == "gpt-6.2-sol")
+        #expect(ModelConfigurationModel.parseOriginJumpTarget(detail.purpose.effectiveResolved?.jumpTarget) == .agent(.codex))
+        #expect(ModelConfigurationModel.parseOriginJumpTarget("purpose:assistant") == .purpose("assistant"))
+        #expect(ModelConfigurationModel.parseOriginJumpTarget("providers") == .providers)
+        #expect(ModelConfigurationModel.parseOriginJumpTarget("agent:omp") == nil)
+
+        let listJSON = #"""
+        {
+          "agent": "codex",
+          "models": [
+            {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "efforts": ["low", "high"], "default_effort": "low", "default": true},
+            {"id": "mini", "name": "Mini", "resolved": "gpt-mini", "efforts": ["minimal", "low"]}
+          ],
+          "local_default": {
+            "model": "gpt-6.2-sol",
+            "effort": "medium",
+            "origin_file": "~/.codex/config.toml",
+            "settings_target": "codex"
+          }
+        }
+        """#
+        let list = try JSON.decoder.decode(LauncherModels.self, from: Data(listJSON.utf8))
+        #expect(list.localDefault?.originFile == "~/.codex/config.toml")
+        #expect(ModelConfigurationModel.filteredEffortLevels(for: "gpt-6.2-sol", in: list, resolved: detail.purpose.effectiveResolved, currentEffort: nil) == ["low", "high"])
+        #expect(ModelConfigurationModel.filteredEffortLevels(for: "gpt-mini", in: list, resolved: nil, currentEffort: "max", allowOff: true) == ["off", "minimal", "low", "max"])
+        #expect(ModelConfigurationModel.resolvedDefaultEffort(for: "gpt-6.2-sol", in: list, resolved: detail.purpose.effectiveResolved) == "low")
+
+        let page = ModelConfigurationModel(deps: .init(api: { nil }))
+        let summary = page.modelSummary(detail.purpose)
+        #expect(summary.contains("GPT-6.2 Sol (gpt-6.2-sol)"))
+    }
 }

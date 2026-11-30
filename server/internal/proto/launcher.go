@@ -157,6 +157,18 @@ type LauncherModel struct {
 	Model string `json:"model"`
 }
 
+// LocalCLIDefault summarizes the local CLI configuration default (for unmanaged launchers) without exposing absolute $HOME paths.
+type LocalCLIDefault struct {
+	Model          string `json:"model,omitempty"`
+	ModelName      string `json:"model_name,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	OriginFile     string `json:"origin_file,omitempty"`     // display-safe tilde path e.g. "~/.codex/config.toml"
+	SettingsTarget string `json:"settings_target,omitempty"` // "codex" | "claude" | "agy" | "omp"
+	Warning        string `json:"warning,omitempty"`
+	IgnoredModel   string `json:"ignored_model,omitempty"`
+	SuggestedModel string `json:"suggested_model,omitempty"`
+}
+
 // LauncherModels is what a launcher's agent offers in its /model menu, for "New agent"'s model picker
 // (node/launcher_models.go). No models: its agent has no list to ask for (a compatible CLI, a runtime's).
 type LauncherModels struct {
@@ -168,6 +180,8 @@ type LauncherModels struct {
 	SupportsStartModel bool `json:"supports_start_model,omitempty"`
 	// SupportsStartServiceTier means this launcher and host accept a native Codex tier on session.start.
 	SupportsStartServiceTier bool `json:"supports_start_service_tier,omitempty"`
+	// LocalDefault describes the active local CLI config default and any ignored/invalid config warning.
+	LocalDefault *LocalCLIDefault `json:"local_default,omitempty"`
 }
 
 // ModelPrice is the catalog's reference price in USD per one million tokens. It is display metadata, not a gateway quote.

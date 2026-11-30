@@ -99,4 +99,5 @@
     <string name="settings_model_profiles_field_haiku_model">Haiku モデル</string>
     <string name="settings_model_profiles_field_fable_model">Fable モデル</string>
     <string name="settings_model_profiles_field_effort">思考レベル</string>
+    <string name="settings_model_profiles_purpose_follow_default_value">デフォルトに従う（%1$s）</string>
 </resources>

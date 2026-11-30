@@ -171,6 +171,8 @@ nonisolated struct ModelProfile: Codable, Hashable, Identifiable, Sendable {
     var purposes: [String: ModelBinding] = [:]
     var launchers: [String: ModelProfileLauncherModels] = [:]
     var tiers: [String: ModelProfileTier] = [:]
+    var purposesResolved: [String: ResolvedBinding] = [:]
+    var tiersResolved: [String: ResolvedBinding] = [:]
     var updatedAt: String? = nil
     var active: Bool = false
     var changes: [String] = []
@@ -182,11 +184,14 @@ nonisolated struct ModelProfile: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, purposes, launchers, tiers, active, changes
+        case purposesResolved = "purposes_resolved"
+        case tiersResolved = "tiers_resolved"
         case updatedAt = "updated_at"
     }
 
     init(id: String, name: String = "", description: String? = nil, purposes: [String: ModelBinding] = [:],
          launchers: [String: ModelProfileLauncherModels] = [:], tiers: [String: ModelProfileTier] = [:],
+         purposesResolved: [String: ResolvedBinding] = [:], tiersResolved: [String: ResolvedBinding] = [:],
          updatedAt: String? = nil, active: Bool = false, changes: [String] = []) {
         self.id = id
         self.name = name
@@ -194,6 +199,8 @@ nonisolated struct ModelProfile: Codable, Hashable, Identifiable, Sendable {
         self.purposes = purposes
         self.launchers = launchers
         self.tiers = tiers
+        self.purposesResolved = purposesResolved
+        self.tiersResolved = tiersResolved
         self.updatedAt = updatedAt
         self.active = active
         self.changes = changes
@@ -207,6 +214,8 @@ nonisolated struct ModelProfile: Codable, Hashable, Identifiable, Sendable {
         purposes = try c.decodeIfPresent([String: ModelBinding].self, forKey: .purposes) ?? [:]
         launchers = try c.decodeIfPresent([String: ModelProfileLauncherModels].self, forKey: .launchers) ?? [:]
         tiers = try c.decodeIfPresent([String: ModelProfileTier].self, forKey: .tiers) ?? [:]
+        purposesResolved = try c.decodeIfPresent([String: ResolvedBinding].self, forKey: .purposesResolved) ?? [:]
+        tiersResolved = try c.decodeIfPresent([String: ResolvedBinding].self, forKey: .tiersResolved) ?? [:]
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
         active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? false
         changes = try c.decodeIfPresent([String].self, forKey: .changes) ?? []
@@ -285,16 +294,18 @@ nonisolated struct ModelProfileSaveInput: Encodable, Hashable, Sendable {
     var launchers: [String: ModelProfileLauncherModels]? = nil
     var tiers: [String: ModelProfileTier]? = nil
     var capture: Bool = false
+    var pinResolved: Bool = false
 
     /// Minimal `PUT /api/v1/model-profiles/{id}` body with `capture: true`: replaces purpose bindings and
-    /// managed launcher overrides with the hub's live configuration while preserving `name`, optional
-    /// `description`, and existing Agent presets (`tiers`).
+    /// managed launcher overrides with the hub's live configuration while pinning concrete resolved defaults and
+    /// preserving `name`, optional `description`, and existing Agent presets (`tiers`).
     static func capture(revision: Int64, name: String, description: String? = nil) -> ModelProfileSaveInput {
         ModelProfileSaveInput(
             revision: revision,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             description: description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-            capture: true
+            capture: true,
+            pinResolved: true
         )
     }
 
@@ -332,6 +343,7 @@ nonisolated struct ModelProfileSaveInput: Encodable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case revision, name, description, purposes, launchers, tiers, capture
+        case pinResolved = "pin_resolved"
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -354,6 +366,9 @@ nonisolated struct ModelProfileSaveInput: Encodable, Hashable, Sendable {
         }
         if capture {
             try c.encode(true, forKey: .capture)
+        }
+        if pinResolved {
+            try c.encode(true, forKey: .pinResolved)
         }
     }
 }

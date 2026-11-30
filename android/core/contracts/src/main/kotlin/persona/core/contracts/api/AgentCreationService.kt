@@ -160,6 +160,19 @@ data class WorktreeAdded(
 @Serializable
 data class WorktreeRemoved(val removed: Boolean = false, @SerialName("branch_deleted") val branchDeleted: Boolean = false)
 
+/** Local CLI config default and warning summary for unmanaged launchers. */
+@Serializable
+data class LocalCLIDefault(
+    val model: String? = null,
+    @SerialName("model_name") val modelName: String? = null,
+    val effort: String? = null,
+    @SerialName("origin_file") val originFile: String? = null,
+    @SerialName("settings_target") val settingsTarget: String? = null,
+    val warning: String? = null,
+    @SerialName("ignored_model") val ignoredModel: String? = null,
+    @SerialName("suggested_model") val suggestedModel: String? = null,
+)
+
 /** What a launcher's agent lists in its /model menu (`GET …/launchers/{name}/models`). No [models]: it has no list. */
 @Serializable
 data class LauncherModels(
@@ -170,6 +183,8 @@ data class LauncherModels(
     val locked: String? = null,
     /** The node accepts a per-start model on this launcher and host. Absent on older nodes. */
     @SerialName("supports_start_model") val supportsStartModel: Boolean = false,
+    /** Local CLI config default and warning summary for unmanaged launchers. */
+    @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
 )
 
 @Serializable

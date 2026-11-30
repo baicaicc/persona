@@ -54,23 +54,25 @@ struct ModelProfilesModelTests {
 
     // MARK: - Wire serialization & cross-version compatibility
 
-    @Test func captureInputEmitsMinimalPayloadPreservingTiersAndOmittingBlankDescription() throws {
+    @Test func captureInputEmitsMinimalPayloadWithPinResolvedPreservingTiersAndOmittingBlankDescription() throws {
         let withDesc = ModelProfileSaveInput.capture(revision: 7, name: " Performance ", description: " Fast models ")
         let obj = try decodeJSON(JSON.encoder.encode(withDesc))
-        #expect(Set(obj.keys) == ["revision", "name", "description", "capture"])
+        #expect(Set(obj.keys) == ["revision", "name", "description", "capture", "pin_resolved"])
         #expect(obj["revision"] as? Int == 7)
         #expect(obj["name"] as? String == "Performance")
         #expect(obj["description"] as? String == "Fast models")
         #expect(obj["capture"] as? Bool == true)
+        #expect(obj["pin_resolved"] as? Bool == true)
 
         let noDesc = ModelProfileSaveInput.capture(revision: 2, name: "Economy", description: "   ")
         let objNoDesc = try decodeJSON(JSON.encoder.encode(noDesc))
-        #expect(Set(objNoDesc.keys) == ["revision", "name", "capture"])
+        #expect(Set(objNoDesc.keys) == ["revision", "name", "capture", "pin_resolved"])
         #expect(objNoDesc["description"] == nil)
         #expect(objNoDesc["purposes"] == nil)
         #expect(objNoDesc["launchers"] == nil)
         #expect(objNoDesc["tiers"] == nil)
         #expect(objNoDesc["capture"] as? Bool == true)
+        #expect(objNoDesc["pin_resolved"] as? Bool == true)
     }
 
     @Test func saveInputOmitsDefaultStandardSpeedEmptyPermissionModeAndRuntimeForOlderHubs() throws {
@@ -331,9 +333,10 @@ struct ModelProfilesModelTests {
         #expect(await model.capture(profile) == false)
         #expect(model.conflict && model.actionError != nil && model.syncKey == initialSync)
         #expect(capturedBodies.count == 1)
-        #expect(Set(capturedBodies[0].keys) == ["revision", "name", "description", "capture"])
+        #expect(Set(capturedBodies[0].keys) == ["revision", "name", "description", "capture", "pin_resolved"])
         #expect(capturedBodies[0]["revision"] as? Int == 4)
         #expect(capturedBodies[0]["capture"] as? Bool == true)
+        #expect(capturedBodies[0]["pin_resolved"] as? Bool == true)
 
         // Reload fetches revision 5, clears conflict, then retry capture succeeds.
         await model.load()
@@ -502,5 +505,46 @@ struct ModelProfilesModelTests {
 
         await model.load()
         #expect(!model.conflict && model.error == nil)
+    }
+
+    @Test func resolvedBindingsDecodeForPurposesAndTiersAndEnrichSummaries() throws {
+        let json = #"""
+        {
+          "id": "perf",
+          "name": "Performance",
+          "purposes": {"assistant": {}},
+          "purposes_resolved": {
+            "assistant": {
+              "provider": "launcher.codex",
+              "provider_name": "Codex",
+              "model": "gpt-6.2-sol",
+              "model_name": "GPT-6.2 Sol",
+              "effort": "high",
+              "origin_label": "Codex local config (~/.codex/config.toml)"
+            }
+          },
+          "tiers": {"core": {"launcher": "codex"}},
+          "tiers_resolved": {
+            "core": {
+              "provider": "launcher.codex",
+              "provider_name": "Codex",
+              "model": "gpt-6.2-sol",
+              "model_name": "GPT-6.2 Sol",
+              "effort": "medium"
+            }
+          }
+        }
+        """#
+        let profile = try JSON.decoder.decode(ModelProfile.self, from: Data(json.utf8))
+        #expect(profile.purposesResolved["assistant"]?.model == "gpt-6.2-sol")
+        #expect(profile.tiersResolved["core"]?.effort == "medium")
+
+        let providers = [ModelProvider(id: "launcher.codex", name: "Codex", kind: "launcher")]
+        let purposeSummary = ModelProfilesLogic.purposeSummary(ModelBinding(), providers: providers, resolved: profile.purposesResolved["assistant"])
+        #expect(purposeSummary.contains("Codex"))
+        #expect(purposeSummary.contains("GPT-6.2 Sol (gpt-6.2-sol)"))
+        let tierSummary = ModelProfilesLogic.tierRunsSummary(ModelProfileTier(launcher: "codex"), providers: providers, resolved: profile.tiersResolved["core"])
+        #expect(tierSummary.contains("Codex"))
+        #expect(tierSummary.contains("GPT-6.2 Sol (gpt-6.2-sol)"))
     }
 }

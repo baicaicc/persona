@@ -498,7 +498,7 @@ it("updates a profile from current configuration via capture: true and handles 4
   expect(puts).toHaveLength(1);
   expect(puts[0]).toEqual({
    path: "/api/v1/model-profiles/performance",
-   body: { revision: 4, name: "Performance", description: "Fast models", capture: true },
+   body: { revision: 4, name: "Performance", description: "Fast models", capture: true, pin_resolved: true },
   });
   const footer = dialog().querySelector<HTMLElement>("[data-dialog-footer]")!;
   expect(footer.querySelector('[data-testid="profile-action-error"]')?.textContent).toContain(t("settings-modelprofiles.conflict_capture"));
@@ -509,7 +509,7 @@ it("updates a profile from current configuration via capture: true and handles 4
   await act(async () => dialog().querySelector<HTMLButtonElement>('[data-testid="profile-capture-button"]')!.click());
   await flush();
   expect(puts).toHaveLength(2);
-  expect(puts[1].body).toEqual({ revision: 5, name: "Performance", description: "Fast models", capture: true });
+  expect(puts[1].body).toEqual({ revision: 5, name: "Performance", description: "Fast models", capture: true, pin_resolved: true });
   expect(dialog().querySelector('[data-testid="model-profile-changes"]')).toBeNull();
   expect(dialog().querySelector('[data-testid="model-profile-purposes"]')?.textContent).toContain("live-model");
   expect(dialog().querySelector('[data-testid="model-profile-launchers"]')?.textContent).toContain("live-small");
@@ -617,7 +617,7 @@ it("previews drifted fields before applying and captures current into active pro
    {
     method: "PUT",
     path: "/api/v1/model-profiles/performance",
-    body: { revision: 2, name: "Performance", description: "Max quality", capture: true },
+    body: { revision: 2, name: "Performance", description: "Max quality", capture: true, pin_resolved: true },
    },
    {
     method: "POST",
@@ -805,7 +805,7 @@ it("supports capturing current configuration directly from inside the editor and
 
   await act(async () => dialog().querySelector<HTMLButtonElement>('[data-testid="profile-editor-capture-button"]')!.click());
   await flush();
-  expect(puts).toEqual([{ revision: 2, name: "Economy", description: "Everyday", capture: true }]);
+  expect(puts).toEqual([{ revision: 2, name: "Economy", description: "Everyday", capture: true, pin_resolved: true }]);
   expect(dialog().querySelector('[data-testid="profile-purpose-assistant"]')?.textContent).toContain("captured-model");
   expect(btn(t("settings-modelprofiles.save"), dialog()).disabled).toBe(true);
  } finally {
@@ -909,7 +909,7 @@ it("offers Update from current configuration when re-applying an active profile 
   await act(async () => dialog.querySelector<HTMLButtonElement>('[data-testid="profile-confirm-capture"]')!.click());
   await flush();
   expect(calls).toEqual([
-   { method: "PUT", path: "/api/v1/model-profiles/performance", body: { revision: 3, name: "Performance", capture: true } },
+   { method: "PUT", path: "/api/v1/model-profiles/performance", body: { revision: 3, name: "Performance", capture: true, pin_resolved: true } },
   ]);
   // Exits confirm back to detail view with 0 drift.
   expect(dialog.querySelector('[data-testid="model-profile-apply-confirm"]')).toBeNull();
@@ -1077,6 +1077,63 @@ it("edits ordered candidates with add, reorder, remove and shows headroom/stats 
     { launcher: "example-a", model: "model-a" },
    ],
   });
+ } finally {
+  await act(async () => root.unmount()); host.remove();
+ }
+});
+
+it("displays resolved defaults, origins, and warnings for purposes and tiers and forwards origin jump", async () => {
+ await initI18n("en");
+ vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+  revision: 1,
+  profiles: [{
+   id: "performance",
+   name: "Performance",
+   changes: [],
+   purposes: { assistant: { provider: "launcher.codex" } },
+   purposes_resolved: {
+    assistant: {
+     provider: "launcher.codex",
+     provider_name: "Codex",
+     model: "gpt-6.2-sol",
+     model_name: "GPT-6.2 Sol",
+     effort: "high",
+     origin_label: "Codex local config (~/.codex/config.toml)",
+     jump_target: "agent:codex",
+     warning: "Ignored invalid local model \"GPT-6.2 Sol\"",
+     warning_target: "agent:codex",
+    },
+   },
+   tiers: { core: { launcher: "codex" } },
+   tiers_resolved: {
+    core: {
+     provider: "launcher.codex",
+     provider_name: "Codex",
+     model: "gpt-6.2-sol",
+     model_name: "GPT-6.2 Sol",
+     effort: "high",
+     origin_label: "Codex local config (~/.codex/config.toml)",
+    },
+   },
+  }],
+ }), { status: 200 })));
+ const onJump = vi.fn();
+ const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+ const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+ try {
+  await act(async () => { root.render(<ModelProfiles onChanged={() => {}} onJump={onJump} />); }); await flush();
+  act(() => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Performance"))!.click()); await flush();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const tiersText = dialog.querySelector('[data-testid="model-profile-tiers"]')?.textContent ?? "";
+  expect(tiersText).toContain("GPT-6.2 Sol (gpt-6.2-sol)");
+  expect(tiersText).toContain("High");
+  expect(tiersText).toContain("~/.codex/config.toml");
+  const purposesEl = dialog.querySelector('[data-testid="model-profile-purposes"]')!;
+  expect(purposesEl.textContent).toContain("GPT-6.2 Sol (gpt-6.2-sol)");
+  expect(purposesEl.textContent).toContain("Ignored invalid local model");
+  const jumpBtn = [...purposesEl.querySelectorAll("button")].find((b) => b.textContent?.includes("codex"))!;
+  await act(async () => jumpBtn.click());
+  expect(onJump).toHaveBeenCalledWith("agent:codex");
  } finally {
   await act(async () => root.unmount()); host.remove();
  }

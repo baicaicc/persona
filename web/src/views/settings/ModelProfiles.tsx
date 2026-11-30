@@ -3,6 +3,7 @@ import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwne
 import { lazyPage } from "../../lib/lazy-page";
 import { onDefaultManager, onManagerChoice, shownManager } from "../../lib/manager-choice";
 import { providerName, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
+import { parseJumpTarget, resolvedModelDisplay, resolvedProviderDisplay } from "../../lib/model-config-execution";
 import {
   captureProfileInput,
   clearModelProfiles,
@@ -109,11 +110,13 @@ export function ModelProfiles({
   providers,
   purposes,
   onChanged,
+  onJump,
 }: {
   manager?: string;
   providers?: ModelProvider[];
   purposes?: ModelPurpose[];
   onChanged: () => void;
+  onJump?: (target: string) => void;
 }) {
   const context = useSyncExternalStore(subscribeProfileContext, profileContext, profileContext);
   const owner = credentialOwner();
@@ -127,6 +130,7 @@ export function ModelProfiles({
       providers={providers}
       purposes={purposes}
       onChanged={onChanged}
+      onJump={onJump}
     />
   );
 }
@@ -138,6 +142,7 @@ function ModelProfilesForOwner({
   providers,
   purposes,
   onChanged,
+  onJump,
 }: {
   manager: string;
   owner: string;
@@ -145,6 +150,7 @@ function ModelProfilesForOwner({
   providers?: ModelProvider[];
   purposes?: ModelPurpose[];
   onChanged: () => void;
+  onJump?: (target: string) => void;
 }) {
   const [data, setData] = useState<Profiles | null>(null);
   const [readError, setReadError] = useState("");
@@ -1058,15 +1064,19 @@ function ModelProfilesForOwner({
               {tiers.map(([name, x]) => {
                 // the launcher by its display name, its startup ID after it in small mono (#5029); an rc alias by its ID
                 const multiCandidates = x.candidates && x.candidates.length > 1 ? x.candidates : null;
-                const renderCandidate = (c: { launcher: string; model?: string; effort?: string; permission_mode?: string; speed?: string }) => {
+                const tr = profile.tiers_resolved?.[name];
+                const renderCandidate = (c: { launcher: string; model?: string; effort?: string; permission_mode?: string; speed?: string }, isPrimary = false) => {
                   const l = namedLauncher(c.launcher, names);
                   const id = providerIdNote(l);
                   const speed = c.speed === "fast" || c.speed === "ultrafast" ? c.speed : "";
+                  const resolvedModel = !c.model && isPrimary ? resolvedModelDisplay(tr) : "";
+                  const modelText = c.model || (resolvedModel ? t("settings-modelprofiles.purpose_follow_resolved", { detail: resolvedModel }) : "");
+                  const effortText = c.effort || (isPrimary && tr?.effort ? effortTitle(tr.effort) : "");
                   return (
                     <>
                       {providerTitle(l)}
                       {id && <> <span className="font-mono text-submeta">{id}</span></>}
-                      {[c.model, c.effort, c.permission_mode && modeTitle(c.permission_mode), speed].filter(Boolean).map((v) => ` · ${v}`).join("")}
+                      {[modelText, effortText, c.permission_mode && modeTitle(c.permission_mode), speed].filter(Boolean).map((v) => ` · ${v}`).join("")}
                     </>
                   );
                 };
@@ -1086,7 +1096,7 @@ function ModelProfilesForOwner({
                           {multiCandidates.map((cand, ci) => (
                             <li key={ci} className="min-w-0 [overflow-wrap:anywhere]">
                               <span className="mr-1.5 font-mono text-submeta text-ink-2">{ci + 1}.</span>
-                              {renderCandidate(cand)}
+                              {renderCandidate(cand, ci === 0)}
                             </li>
                           ))}
                         </ol>
@@ -1096,7 +1106,7 @@ function ModelProfilesForOwner({
                         <div className="flex min-w-0 items-baseline gap-2">
                           <span className="shrink-0 font-mono text-ink">{name}</span>
                           <span className="min-w-0 [overflow-wrap:anywhere] text-ink-3">
-                            {renderCandidate(x)}
+                            {renderCandidate(x, true)}
                           </span>
                         </div>
                         {x.aliases && x.aliases.length > 0 && (
@@ -1106,6 +1116,8 @@ function ModelProfilesForOwner({
                         )}
                       </>
                     )}
+                    {tr?.origin_label && <p className="mt-0.5 text-submeta text-ink-3">{tr.origin_label}</p>}
+                    {tr?.warning && <p className="mt-0.5 text-submeta text-red">{tr.warning}</p>}
                     {x.description && <p className="mt-0.5 text-ink-2">{x.description}</p>}
                   </li>
                 );
@@ -1119,16 +1131,48 @@ function ModelProfilesForOwner({
           {purposeEntries.length ? (
             <ul data-testid="model-profile-purposes" className="mb-4 flex flex-col gap-1.5">
               {purposeEntries.map(([id, b]) => {
+                const pr = profile.purposes_resolved?.[id];
+                const resolvedDetail = pr
+                  ? [
+                      !b.provider ? resolvedProviderDisplay(pr, providers) : "",
+                      !b.model ? resolvedModelDisplay(pr) : "",
+                      !b.effort && pr.effort ? effortTitle(pr.effort) : "",
+                    ].filter(Boolean).join(" · ")
+                  : "";
+                const providerLabel = b.provider
+                  ? (providerName(b.provider, providers) ?? b.provider)
+                  : resolvedDetail
+                    ? t("settings-modelprofiles.purpose_follow_resolved", { detail: resolvedDetail })
+                    : t("settings-modelprofiles.purpose_follow_default");
                 const summary = [
-                  b.provider ? (providerName(b.provider, providers) ?? b.provider) : t("settings-modelprofiles.purpose_follow_default"),
-                  b.model,
-                  b.effort && effortTitle(b.effort),
+                  providerLabel,
+                  b.model || (b.provider && pr ? resolvedModelDisplay(pr) : ""),
+                  (b.effort && effortTitle(b.effort)) || (b.provider && pr?.effort ? effortTitle(pr.effort) : ""),
                   b.permission_mode && modeTitle(b.permission_mode),
                 ].filter(Boolean).join(" · ");
+                const target = pr?.warning_target || pr?.jump_target;
+                const parsedTarget = parseJumpTarget(target);
                 return (
-                  <li key={id} className="flex items-baseline justify-between gap-2 rounded-control bg-field px-3 py-2 text-label">
-                    <span className="shrink-0 font-medium text-ink">{purposeLabel(id, purposes)}</span>
-                    <span className="min-w-0 truncate text-right text-ink-3">{summary}</span>
+                  <li key={id} className="rounded-control bg-field px-3 py-2 text-label">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="shrink-0 font-medium text-ink">{purposeLabel(id, purposes)}</span>
+                      <span className="min-w-0 truncate text-right text-ink-3">{summary}</span>
+                    </div>
+                    {pr?.origin_label && <p className="mt-0.5 text-submeta text-ink-3">{pr.origin_label}</p>}
+                    {pr?.warning && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-submeta text-red">
+                        <span>{pr.warning}</span>
+                        {onJump && parsedTarget && (
+                          <button
+                            type="button"
+                            onClick={() => { closeDialog(); onJump(target!); }}
+                            className="shrink-0 whitespace-nowrap font-medium text-accent-ink hover:underline"
+                          >
+                            {t(parsedTarget.kind === "purpose" ? "settings-modelconfiguration.jump_purpose" : parsedTarget.kind === "providers" ? "settings-modelconfiguration.jump_providers" : "settings-modelconfiguration.jump_agent", parsedTarget.kind === "agent" ? { agent: parsedTarget.tab } : undefined)}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}

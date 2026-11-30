@@ -41,6 +41,23 @@ export interface ModelProvider {
   has_key?: boolean;
 }
 
+export interface ResolvedBinding {
+  provider?: string;
+  provider_name?: string;
+  model?: string;
+  model_name?: string;
+  effort?: string;
+  origin_kind?: string;
+  origin_label?: string;
+  origin_file?: string;
+  jump_target?: string;
+  warning?: string;
+  warning_target?: string;
+  ignored_model?: string;
+  suggested_model?: string;
+  model_efforts?: string[];
+}
+
 export interface ModelPurpose {
   id: string;
   name: string;
@@ -59,6 +76,7 @@ export interface ModelPurpose {
   machine_id?: string;
   override: ModelBinding;
   effective: ModelBinding;
+  effective_resolved?: ResolvedBinding;
   revision: number;
   inherited_from?: string;
   status?: string;

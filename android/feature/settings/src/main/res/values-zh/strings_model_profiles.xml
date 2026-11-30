@@ -99,4 +99,5 @@
     <string name="settings_model_profiles_field_haiku_model">Haiku 模型</string>
     <string name="settings_model_profiles_field_fable_model">Fable 模型</string>
     <string name="settings_model_profiles_field_effort">思考档位</string>
+    <string name="settings_model_profiles_purpose_follow_default_value">跟随默认（%1$s）</string>
 </resources>

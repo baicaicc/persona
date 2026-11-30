@@ -146,5 +146,6 @@
   "confirm_clear_all_rollbacks_only": "This will permanently remove saved switch rollback history. Your current live model settings will stay unchanged.",
   "cleared_all": "Cleared all model profiles. Live model settings unchanged.",
   "conflict_clear": "Profiles were changed elsewhere. Reloaded the latest list — review and try clearing again.",
-  "unsupported_clear": "This hub does not support clearing all model profiles yet. Update the hub and try again."
+  "unsupported_clear": "This hub does not support clearing all model profiles yet. Update the hub and try again.",
+  "purpose_follow_resolved": "Follow default ({detail})"
 }

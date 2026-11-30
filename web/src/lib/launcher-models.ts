@@ -47,6 +47,17 @@ export function effortOfModel(row: Pick<AgentModel, "effort_models"> | undefined
   return Object.entries(row.effort_models).find(([, id]) => id.toLowerCase() === target)?.[0];
 }
 
+export interface LocalCLIDefault {
+  model?: string;
+  model_name?: string;
+  effort?: string;
+  origin_file?: string;
+  settings_target?: string;
+  warning?: string;
+  ignored_model?: string;
+  suggested_model?: string;
+}
+
 export interface LauncherModels {
   /** What the launcher runs: claude, codex, traex, a runtime's agent. */
   agent: string;
@@ -58,6 +69,8 @@ export interface LauncherModels {
   supports_start_model?: boolean;
   /** This launcher's Codex start on the queried host accepts a native service tier. */
   supports_start_service_tier?: boolean;
+  /** Local CLI config default and warning summary for unmanaged launchers. */
+  local_default?: LocalCLIDefault;
 }
 
 /** What "Model configuration" runs when a launcher picker is left alone (GET /machines/{mid}/launchers's `default`, #2455):

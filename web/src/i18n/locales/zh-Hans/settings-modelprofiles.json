@@ -146,5 +146,6 @@
   "confirm_clear_all_rollbacks_only": "这将永久删除已保存的切换回滚记录。你当前的实时模型配置不会改变。",
   "cleared_all": "已清空全部模型档位，实时模型配置保持不变",
   "conflict_clear": "档位已在别处更新。已刷新最新列表，请确认后再清空。",
-  "unsupported_clear": "当前主控端暂不支持清空全部模型档位，请升级主控端后再试。"
+  "unsupported_clear": "当前主控端暂不支持清空全部模型档位，请升级主控端后再试。",
+  "purpose_follow_resolved": "跟随默认（{detail}）"
 }

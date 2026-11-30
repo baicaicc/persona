@@ -2,15 +2,15 @@ import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, ApiError, enc, errorText, invalidateInFlightGets } from "../../lib/api";
 import { extRoot } from "../../lib/extension-api";
 import {
-  providerAgent, providerName, modelProviderTitle, modelPurpose, modelSummary, runtimeLabel, usageTokens,
+  providerAgent, providerName, modelProviderTitle, modelPurpose, runtimeLabel, usageTokens,
   type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody,
 } from "../../lib/model-config";
 import {
   agentsOverride, catalogLists, chooseProvider, claudeCodeOnly, configDirChoices, configDirLabel, draftFor, effortOffered, executionForm, followedCategory, isModelRunLauncher, modelConfiguration, modelPatch, overridden,
-  ownRecord, parentCategory, permissionModesForProvider, providersFor, purposeDescription, purposeGroups, purposeLaunch, resetPatch, runtimeChoices, saveModelPurpose, supportsField, withPurposeAfter,
+  ownRecord, parentCategory, parseJumpTarget, permissionModesForProvider, providersFor, purposeDescription, purposeGroups, purposeLaunch, resetPatch, resolvedEffortFallback, resolvedModelDisplay, resolvedProviderDisplay, resolvedPurposeRowSummary, runtimeChoices, saveModelPurpose, supportsField, withPurposeAfter,
   withUsesAfterCategories,
 } from "../../lib/model-config-execution";
-import { BYPASS_MODE, BYPASS_WARNING, CODEX_EFFORTS, modeTitle } from "../../lib/session-actions";
+import { BYPASS_MODE, BYPASS_WARNING, CODEX_EFFORTS, effortTitle, modeTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
 import type { AssistantLaunchers } from "../../lib/session-models";
@@ -65,11 +65,20 @@ function draftForPurpose(p: ModelPurpose) {
   return draft;
 }
 
-export function ModelConfiguration({ open, onOpen, onProviders }: { open: string | null; onOpen: (id: string | null) => void; onProviders: () => void }) {
-  return <ConfigurationManager>{(manager) => <ModelConfigurationForManager manager={manager} open={open} onOpen={onOpen} onProviders={onProviders} />}</ConfigurationManager>;
+function jumpActionLabel(target?: string): string {
+  const parsed = parseJumpTarget(target);
+  if (!parsed) return "";
+  if (parsed.kind === "purpose") return t("settings-modelconfiguration.jump_purpose");
+  if (parsed.kind === "providers") return t("settings-modelconfiguration.jump_providers");
+  const names: Record<string, string> = { codex: "Codex", claude: "Claude Code", agy: "Antigravity", omp: "omp" };
+  return t("settings-modelconfiguration.jump_agent", { agent: names[parsed.tab] ?? parsed.tab });
 }
 
-function ModelConfigurationForManager({ manager, open, onOpen, onProviders }: { manager: string; open: string | null; onOpen: (id: string | null) => void; onProviders: () => void }) {
+export function ModelConfiguration({ open, onOpen, onProviders, onJump }: { open: string | null; onOpen: (id: string | null) => void; onProviders: () => void; onJump?: (target: string) => void }) {
+  return <ConfigurationManager>{(manager) => <ModelConfigurationForManager manager={manager} open={open} onOpen={onOpen} onProviders={onProviders} onJump={onJump} />}</ConfigurationManager>;
+}
+
+function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJump }: { manager: string; open: string | null; onOpen: (id: string | null) => void; onProviders: () => void; onJump?: (target: string) => void }) {
   const [data, setData] = useState<ModelConfigurationBody | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -104,7 +113,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders }: { 
   return (
     <>
       <h2 className="mb-3 px-1 text-[15px] font-semibold text-ink">{t("settings-nav.tab_model_config")}</h2>
-      <ModelProfiles manager={manager} providers={data?.providers} purposes={data?.purposes} onChanged={() => void load()} />
+      <ModelProfiles manager={manager} providers={data?.providers} purposes={data?.purposes} onChanged={() => void load()} onJump={onJump} />
       <div className="mb-4 flex items-center gap-2">
         <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
           <Icon name="search" size={13} stroke={2} className="text-ink-3" />
@@ -126,7 +135,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders }: { 
         </Group>
       ))}
       <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
-      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onClose={() => onOpen(null)} onSaved={() => void load()} />
+      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void load()} />
     </>
   );
 }
@@ -169,12 +178,18 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { p
         <Row label={p.id === "agent.new" ? t("newagent.title") : p.name} onClick={onOpen} wrapHint hint={<>
           {/* what the purpose is for, right under its name (#5806); the model and how it runs follow */}
           {description && <div data-testid="purpose-description" className="mb-1 whitespace-normal">{description}</div>}
-          <div className="truncate">{p.kind === "launcher" && permissionMode ? `${modelSummary(p, providers)} · ${modeTitle(permissionMode)}` : modelSummary(p, providers)}</div>
+          <div className="truncate">{p.kind === "launcher" && permissionMode ? `${resolvedPurposeRowSummary(p, providers, effortTitle)} · ${modeTitle(permissionMode)}` : resolvedPurposeRowSummary(p, providers, effortTitle)}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <Pill wrap>{form.label} · {form.backend}</Pill>
             {inheritance && <span className="whitespace-normal">{inheritance}</span>}
+            {p.effective_resolved?.origin_label && p.effective_resolved.origin_label !== p.inherited_from && (
+              <span data-testid="purpose-origin" className="whitespace-normal">{p.effective_resolved.origin_label}</span>
+            )}
             {status && <span>{status}</span>}
           </div>
+          {p.effective_resolved?.warning && (
+            <div data-testid="purpose-warning" className="mt-1 whitespace-normal text-red">{p.effective_resolved.warning}</div>
+          )}
           {usage && <div data-testid="purpose-usage" className="mt-1 truncate" title={usageDetail}>
             {t("settings-modelconfiguration.usage", { count: usage.calls, calls: formatNumber(usage.calls), tokens: formatTokens(usageTokens(usage)) })}
             {/* failed calls on the line itself, not only in its tooltip: a purpose whose every call fails otherwise reads as busy */}
@@ -204,10 +219,10 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen }: { p
 
 const inputClass = "h-9 w-full rounded-control bg-field px-3 text-[13px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
 
-function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
+function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, onJump, onClose, onSaved }: {
   manager: string; id: string | null; sourceName: (id?: string) => string | undefined;
   /** The page's catalog, when it loaded: the category a use follows, its name and its binding. */
-  catalog?: ModelPurpose[]; onClose: () => void; onSaved: () => void;
+  catalog?: ModelPurpose[]; onOpen: (id: string | null) => void; onProviders: () => void; onJump?: (target: string) => void; onClose: () => void; onSaved: () => void;
 }) {
   const alive = useRef(true);
   const loads = useRef(0);
@@ -390,6 +405,34 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
     <Button tone="quiet" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
     <Button tone="primary" busy={busy} disabled={!canSave} onClick={() => void save()}>{t("common.save")}</Button>
   </>;
+  const resolved = p?.effective_resolved;
+  const localDefault = launcherList.list?.local_default;
+  const sameResolvedProvider = !!p && (!draft.provider || draft.provider === p.effective?.provider);
+  const resolvedDefaultEffort = resolvedEffortFallback(
+    inheritedEffort,
+    sameResolvedProvider ? resolved : undefined,
+    localDefault,
+  );
+  const canOpenTarget = (target?: string) => {
+    const parsed = parseJumpTarget(target);
+    if (!parsed) return false;
+    return parsed.kind === "purpose" || parsed.kind === "providers" || !!onJump;
+  };
+  const triggerTarget = (target?: string) => {
+    const parsed = parseJumpTarget(target);
+    if (!parsed) return;
+    if (parsed.kind === "purpose") { onOpen(parsed.id); return; }
+    if (parsed.kind === "providers") { onClose(); onProviders(); return; }
+    if (target && onJump) { onClose(); onJump(target); }
+  };
+  const draftModelTyped = !!draft.model.trim();
+  const activeWarning = (!draftModelTyped && localDefault?.warning)
+    || (sameResolvedProvider && !(draftModelTyped && resolved?.ignored_model) && resolved?.warning)
+    || "";
+  const activeWarningTarget = (!draftModelTyped && localDefault?.warning && localDefault.settings_target ? `agent:${localDefault.settings_target}` : "")
+    || (sameResolvedProvider ? (resolved?.warning_target || resolved?.jump_target) : "")
+    || (localDefault?.settings_target ? `agent:${localDefault.settings_target}` : "");
+
   return (
     <Dialog open={id !== null} onClose={() => { if (!busy) onClose(); }} width={480} title={p?.name ?? t("settings-modelconfiguration.dialog_title")}
       footer={category
@@ -405,13 +448,40 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
         {p.candidates && candidateEdits && <ExtensionCandidates setting={p.candidates} draft={candidateEdits} providers={directCandidates}
           busy={busy} problem={candidateError} onChange={setCandidateEdits} />}
         <Group title={t("settings-modelconfiguration.effective")} footer={p.inherited_from ? t("settings-modelconfiguration.inherited_from", { name: sourceName(p.inherited_from) ?? "" }) : t("settings-modelconfiguration.effective_footer")}>
-          <Row label={t("settings-modelconfiguration.provider")} mono><span className="max-w-[220px] truncate">{providerName(p.effective?.provider, data?.providers) ?? t("settings-modelconfiguration.not_configured")}</span></Row>
-          <Row label={t("settings-modelconfiguration.model")} mono><span className="max-w-[220px] truncate">{p.effective?.model || t("settings-modelconfiguration.provider_default")}</span></Row>
+          <Row label={t("settings-modelconfiguration.provider")} mono><span className="max-w-[220px] truncate">{resolvedProviderDisplay(resolved, data?.providers) || (providerName(p.effective?.provider, data?.providers) ?? t("settings-modelconfiguration.not_configured"))}</span></Row>
+          <Row label={t("settings-modelconfiguration.model")} mono><span data-testid="effective-resolved-model" className="max-w-[220px] truncate">{resolvedModelDisplay(resolved) || p.effective?.model || t("settings-modelconfiguration.provider_default")}</span></Row>
+          {(resolved?.effort || p.effective?.effort) && <Row label={t("settings-modelconfiguration.effort")}><span data-testid="effective-resolved-effort">{effortTitle((resolved?.effort || p.effective?.effort) ?? "")}</span></Row>}
+          {resolved?.origin_label && (
+            <Row label={t("settings-modelconfiguration.origin")} wrapHint>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <span data-testid="effective-resolved-origin" className="text-right text-ink-2">{resolved.origin_label}</span>
+                {canOpenTarget(resolved.jump_target) && (
+                  <button type="button" data-testid="purpose-origin-jump" onClick={() => triggerTarget(resolved.jump_target)}
+                    className="shrink-0 whitespace-nowrap font-medium text-accent-ink hover:underline">
+                    {jumpActionLabel(resolved.jump_target)}
+                  </button>
+                )}
+              </div>
+            </Row>
+          )}
           {p.kind === "launcher" && currentPermissionMode && <Row label={t("settings-modelconfiguration.permission_mode")}><span>{modeTitle(currentPermissionMode)}</span></Row>}
           {runtimes.length > 0 && <Row label={t("settings-modelconfiguration.runtime")}><span>{runtimeLabel(p.effective?.runtime, effectiveAgent)}</span></Row>}
           {configDirChoices(p, effectiveAgent).length > 0 && <Row label={t("settings-modelconfiguration.config_dir")}><span>{configDirLabel(p.effective?.config_dir)}</span></Row>}
           {p.status && !(directAPI && p.status === UNVERIFIED_STATUS) && <Row label={t("settings-modelconfiguration.status")}><Pill>{p.status}</Pill></Row>}
         </Group>
+        {activeWarning && (
+          <div role="alert" data-testid="purpose-local-warning" className="flex flex-col gap-2 rounded-control bg-inset px-3 py-2.5 text-label">
+            <div className="font-medium text-red">{t("settings-modelconfiguration.local_config_warning_title")}</div>
+            <p className="leading-relaxed text-ink-2">{activeWarning}</p>
+            {canOpenTarget(activeWarningTarget) && (
+              <div>
+                <Button tone="secondary" size="sm" testId="purpose-warning-jump" onClick={() => triggerTarget(activeWarningTarget)}>
+                  <span className="whitespace-nowrap">{jumpActionLabel(activeWarningTarget)}</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {supportsField(p, "provider") && <div>
           <label className="block">
             <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("settings-modelconfiguration.model_provider")}</span>
@@ -436,7 +506,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
           </select> : picker ? <div inert={busy}><Suspense fallback={<Loading />}><ModelPicker
             models={launcherList}
             model={launcherBinding.model}
-            followed={inherited}
+            followed={!draft.provider && resolved?.model ? { ...inherited, model: inherited.model || resolved.model, effort: inherited.effort || resolved.effort } : inherited}
             ariaLabel={t("settings-modelconfiguration.specific_model")}
             open={picking}
             onToggle={() => setPicking((o) => !o)}
@@ -453,7 +523,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
             failedNote={t("settings-modelconfiguration.list_failed")}
           /></Suspense></div> : <>
             <input aria-label={t("settings-modelconfiguration.specific_model")} className={`${inputClass} font-mono`} value={draft.model} disabled={busy}
-              placeholder={(following && inherited.model) || chosen?.model || p.effective?.model || t("settings-modelconfiguration.follow_default")}
+              placeholder={(!draft.provider && resolvedModelDisplay(resolved)) || (following && inherited.model) || chosen?.model || p.effective?.model || t("settings-modelconfiguration.follow_default")}
               spellCheck={false} autoComplete="off" onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))} />
             <ModelIdValidation value={draft.model} disabled={busy} onFix={(model) => setDraft((d) => ({ ...d, model }))} />
           </>}
@@ -470,9 +540,9 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
             </span>
           )}
         </div>}
-        {!directAPI && !unavailableInboxProvider && effortAllowed && (chatEffort ? <DirectEffortSelect state={chatEffort} value={draft.effort} inherited={inheritedEffort} disabled={busy}
+        {!directAPI && !unavailableInboxProvider && effortAllowed && (chatEffort ? <DirectEffortSelect state={chatEffort} value={draft.effort} inherited={resolvedDefaultEffort} disabled={busy}
           onChange={(effort) => setDraft((d) => ({ ...d, effort }))} /> : <LauncherEffortSelect
-          {...launcherBinding} className={inputClass} disabled={busy || launcherList.status === "loading"}
+          {...launcherBinding} defaultEffort={launcherBinding.defaultEffort || resolvedDefaultEffort} className={inputClass} disabled={busy || launcherList.status === "loading"}
           onChange={(effort) => setDraft((d) => ({ ...d, ...launcherBinding.pickEffort(effort) }))} />)}
         {!directAPI && permissionModes.length > 0 && <label className="block">
           <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.permission_mode")}</span>

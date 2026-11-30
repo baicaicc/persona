@@ -80,6 +80,9 @@ type ModelProfileView struct {
 	Changes []string `json:"changes"`
 	// Trial: the last 7 days' dry-run counts for a profile not in use (#14702); omitted on the active profile.
 	Trial *ModelProfileTrial `json:"trial,omitempty"`
+	// PurposesResolved / TiersResolved carry concrete resolved defaults for display without changing stored bindings.
+	PurposesResolved map[string]ResolvedBinding `json:"purposes_resolved,omitempty"`
+	TiersResolved    map[string]ResolvedBinding `json:"tiers_resolved,omitempty"`
 }
 
 // ModelProfilesView is GET /api/v1/model-profiles.
@@ -185,6 +188,9 @@ func (s *Service) modelProfileViewsLocked(ctx context.Context, profiles []ModelP
 		normalizedRecords[id] = r
 	}
 	trials, trialsKnown := s.modelProfileTrialSummaries(ctx, time.Now().UTC())
+	providers := s.modelProviders(ctx)
+	lang := s.requestCtxLang(ctx)
+	recordCache := maps.Clone(records)
 	for _, p := range profiles {
 		p.Purposes, err = s.normalizeProfilePurposes(ctx, p.Purposes, records, stored)
 		if err != nil {
@@ -192,6 +198,26 @@ func (s *Service) modelProfileViewsLocked(ctx context.Context, profiles []ModelP
 		}
 		active := p.ID == activeID
 		pv := ModelProfileView{ModelProfile: p, Active: active, Changes: modelProfileChanges(p, normalizedRecords, stored)}
+		if len(p.Purposes) > 0 {
+			resolved := make(map[string]ResolvedBinding, len(p.Purposes))
+			for id, b := range p.Purposes {
+				if rb, ok := s.resolveProfilePurposeBinding(ctx, lang, id, b, p.Purposes, recordCache, providers, stored); ok {
+					resolved[id] = rb
+				}
+			}
+			if len(resolved) > 0 {
+				pv.PurposesResolved = resolved
+			}
+		}
+		if len(p.Tiers) > 0 {
+			resolvedTiers := make(map[string]ResolvedBinding, len(p.Tiers))
+			for name, tier := range p.Tiers {
+				resolvedTiers[name] = s.resolveProfileTierBinding(ctx, lang, name, tier, providers, stored)
+			}
+			if len(resolvedTiers) > 0 {
+				pv.TiersResolved = resolvedTiers
+			}
+		}
 		if !active && trialsKnown {
 			t := trials[p.ID]
 			pv.Trial = &ModelProfileTrial{Days: modelProfileTrialDays, Dispatches: t.Dispatches, WouldSwitch: t.WouldSwitch}
@@ -252,6 +278,7 @@ type modelProfileInput struct {
 	Launchers           map[string]LauncherModels `json:"launchers"`
 	Tiers               map[string]ModelTier      `json:"tiers"`
 	Capture             bool                      `json:"capture"`
+	PinResolved         bool                      `json:"pin_resolved"`
 	candidatePolicySent map[string]bool
 }
 
@@ -515,7 +542,7 @@ func (s *Service) modelProfileRoutes() {
 				p.Purposes, p.Launchers, p.Tiers = in.Purposes, in.Launchers, mergeTierInput(p.Tiers, in.Tiers, in.candidatePolicySent)
 				return nil
 			}
-			purposes, launchers, tiers, err := s.captureModels(ctx)
+			purposes, launchers, tiers, err := s.captureModelsWithOptions(ctx, in.PinResolved)
 			if err != nil {
 				return err
 			}

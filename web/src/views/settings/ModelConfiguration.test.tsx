@@ -457,3 +457,62 @@ describe("API-kind purpose CLI backend badges (#12027)", () => {
     expect(effortValues()).not.toContain("ultra");
   });
 });
+
+describe("Server-resolved defaults, origins, warnings, and jump links (#18754)", () => {
+  it("renders resolved model/effort/origin, local config warning, resolved effort inherit label, and jump buttons", async () => {
+    await initI18n("en");
+    reset();
+    writes = [];
+    conflict = false;
+    listFails = false;
+    use = LARK;
+    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    current = {
+      ...child({ provider: "launcher.codex" }),
+      override: { provider: "launcher.codex" },
+      effective: { provider: "launcher.codex" },
+      effective_resolved: {
+        provider: "launcher.codex",
+        provider_name: "Codex",
+        model: "gpt-6.2-sol",
+        model_name: "GPT-6.2 Sol",
+        effort: "high",
+        origin_kind: "local_cli",
+        origin_label: "Codex local config (~/.codex/config.toml)",
+        origin_file: "~/.codex/config.toml",
+        jump_target: "agent:codex",
+        warning: `Saved model "GPT-6.2 Sol" in config.toml is invalid`,
+        warning_target: "agent:codex",
+        ignored_model: "GPT-6.2 Sol",
+        suggested_model: "gpt-6.2-sol",
+        model_efforts: ["low", "medium", "high"],
+      },
+    };
+    const jumped: string[] = [];
+    vi.stubGlobal("fetch", hub);
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<ModelConfiguration open={LARK.id} onOpen={() => {}} onProviders={() => {}} onJump={(target) => jumped.push(target)} />);
+      });
+      await flush();
+
+      const resolvedModel = dialog().querySelector('[data-testid="effective-resolved-model"]')?.textContent ?? "";
+      expect(resolvedModel).toContain("GPT-6.2 Sol (gpt-6.2-sol)");
+      expect(dialog().querySelector('[data-testid="effective-resolved-effort"]')?.textContent).toBe("High");
+      expect(dialog().querySelector('[data-testid="effective-resolved-origin"]')?.textContent).toContain("~/.codex/config.toml");
+      expect(dialog().querySelector('[data-testid="purpose-local-warning"]')?.textContent).toContain(`Saved model "GPT-6.2 Sol"`);
+      const effortOptions = [...dialog().querySelectorAll("select")].map((s) => s.options[0]?.textContent ?? "");
+      expect(effortOptions.some((text) => text.includes("High"))).toBe(true);
+
+      await act(async () => dialog().querySelector<HTMLButtonElement>('[data-testid="purpose-origin-jump"]')!.click());
+      expect(jumped).toEqual(["agent:codex"]);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});

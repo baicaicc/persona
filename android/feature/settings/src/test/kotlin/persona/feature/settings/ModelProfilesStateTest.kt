@@ -266,6 +266,7 @@ class ModelProfilesStateTest {
         assertNotNull(captureModel.state.value.actionError)
         assertEquals(1, capturedInputs.size)
         assertTrue(capturedInputs[0].second.capture)
+        assertTrue(capturedInputs[0].second.pinResolved)
         assertNull(capturedInputs[0].second.purposes)
         assertNull(capturedInputs[0].second.launchers)
         assertNull(capturedInputs[0].second.tiers)
@@ -354,5 +355,73 @@ class ModelProfilesStateTest {
         assertEquals(4L, partialModel.state.value.view?.revision)
         assertTrue(partialModel.state.value.view?.profiles?.first { it.id == "performance" }?.changes.orEmpty().isEmpty())
         assertNotNull(partialModel.state.value.actionError)
+    }
+
+    @Test fun parsesOriginTargetsFiltersEffortsAndResolvesDefaultEffortSafely() {
+        assertEquals(OriginJumpTarget.Purpose("agent.new"), parseOriginJumpTarget("purpose:agent.new"))
+        assertEquals(OriginJumpTarget.Agent("codex"), parseOriginJumpTarget("agent:codex"))
+        assertEquals(OriginJumpTarget.Providers, parseOriginJumpTarget("providers"))
+        assertNull(parseOriginJumpTarget(""))
+        assertNull(parseOriginJumpTarget("purpose:"))
+        assertNull(parseOriginJumpTarget("unknown:x"))
+
+        val models = listOf(
+            AgentModel(
+                id = "gpt-6.2-sol",
+                name = "GPT-6.2 Sol",
+                resolved = "gpt-6.2-sol-2026",
+                aliases = listOf("sol"),
+                isDefault = true,
+                efforts = listOf("medium", "high"),
+                defaultEffort = "high",
+            ),
+            AgentModel(id = "o3", name = "o3", efforts = listOf("low", "medium", "high")),
+        )
+        // Filters by matched id, alias, or resolved id, and retains an existing custom effort.
+        assertEquals(listOf("medium", "high"), filteredEffortLevels("SOL", models))
+        assertEquals(listOf("medium", "high"), filteredEffortLevels("gpt-6.2-sol-2026", models))
+        assertEquals(listOf("medium", "high"), filteredEffortLevels("", models))
+        assertEquals(listOf("low", "medium", "high"), filteredEffortLevels("o3", models))
+        assertEquals(listOf("medium", "high", "xhigh"), filteredEffortLevels("gpt-6.2-sol", models, currentEffort = "xhigh"))
+        assertEquals(
+            listOf("low", "high"),
+            filteredEffortLevels("unknown-id", emptyList(), resolvedEfforts = listOf("low", "high")),
+        )
+
+        // Never echoes a purpose's own saved effort override back as the "Follow default" value.
+        val resolvedFromParent = ResolvedBinding(
+            provider = "launcher.codex",
+            providerName = "Codex",
+            model = "gpt-6.2-sol",
+            modelName = "GPT-6.2 Sol",
+            effort = "high",
+            originLabel = "Follows New agent",
+            modelEfforts = listOf("medium", "high"),
+        )
+        val inheritedPurpose = ModelPurpose(
+            id = "assistant",
+            name = "Main chat",
+            group = "Everyday",
+            kind = "launcher",
+            override = ModelBinding(),
+            effective = ModelBinding(provider = "launcher.codex", model = "gpt-6.2-sol", effort = "high"),
+            effectiveResolved = resolvedFromParent,
+        )
+        val listWithLocal = ProviderModels(
+            agent = "codex",
+            models = models,
+            localDefault = LocalCLIDefault(model = "gpt-6.2-sol", modelName = "GPT-6.2 Sol", effort = "medium"),
+        )
+        assertEquals("high", purposeDefaultEffort(inheritedPurpose, "", "", listWithLocal))
+
+        val overriddenPurpose = inheritedPurpose.copy(
+            override = ModelBinding(effort = "low"),
+            effectiveResolved = resolvedFromParent.copy(effort = "low"),
+        )
+        assertEquals(
+            "medium",
+            purposeDefaultEffort(overriddenPurpose, "", "", ProviderModels(agent = "codex", models = emptyList(), localDefault = LocalCLIDefault(effort = "medium"))),
+        )
+        assertEquals("high", purposeDefaultEffort(overriddenPurpose, "", "", listWithLocal))
     }
 }

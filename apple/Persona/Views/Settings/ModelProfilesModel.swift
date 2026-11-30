@@ -369,23 +369,38 @@ nonisolated enum ModelProfilesLogic {
         providers.first(where: { $0.id == "launcher.\(launcher)" })?.name ?? launcher
     }
 
-    static func purposeSummary(_ binding: ModelBinding, providers: [ModelProvider]) -> String {
-        let providerLabel = trim(binding.provider).map { providerDisplayName($0, providers: providers) }
-            ?? String(localized: "Follow default [Model Profiles]")
+    static func purposeSummary(_ binding: ModelBinding, providers: [ModelProvider], resolved: ResolvedBinding? = nil) -> String {
+        let resolvedProvider = trim(resolved?.providerName) ?? trim(resolved?.provider).map { providerDisplayName($0, providers: providers) }
+        let resolvedModel = ModelConfigurationModel.resolvedModelDisplay(resolved)
+        let resolvedEffort = resolved?.effort.flatMap { ModelConfigurationModel.resolvedEffortDisplay($0) }
+        let resolvedDetail = [resolvedProvider, resolvedModel, resolvedEffort].compactMap { $0 }.joined(separator: " · ")
+        let providerLabel: String
+        if let pid = trim(binding.provider) {
+            providerLabel = [
+                providerDisplayName(pid, providers: providers),
+                trim(binding.model) ?? resolvedModel,
+                trim(binding.effort).map(effortLabel) ?? resolvedEffort,
+                trim(binding.permissionMode).map(permissionModeLabel),
+            ].compactMap { $0 }.joined(separator: " · ")
+            return providerLabel
+        }
+        let followLabel = resolvedDetail.isEmpty
+            ? String(localized: "Follow default [Model Profiles]")
+            : String(localized: "Follow default (\(resolvedDetail))")
         return [
-            providerLabel,
+            followLabel,
             trim(binding.model),
             trim(binding.effort).map(effortLabel),
             trim(binding.permissionMode).map(permissionModeLabel),
         ].compactMap { $0 }.joined(separator: " · ")
     }
 
-    static func tierRunsSummary(_ tier: ModelProfileTier, providers: [ModelProvider]) -> String {
+    static func tierRunsSummary(_ tier: ModelProfileTier, providers: [ModelProvider], resolved: ResolvedBinding? = nil) -> String {
         let speedLabel = trim(tier.speed).flatMap { ($0 == "fast" || $0 == "ultrafast") ? tierSpeedLabel($0) : nil }
         return [
             trim(tier.launcher).map { launcherDisplayName($0, providers: providers) },
-            trim(tier.model),
-            trim(tier.effort).map(effortLabel),
+            trim(tier.model) ?? ModelConfigurationModel.resolvedModelDisplay(resolved),
+            trim(tier.effort).map(effortLabel) ?? resolved?.effort.flatMap { ModelConfigurationModel.resolvedEffortDisplay($0) },
             trim(tier.permissionMode).map(permissionModeLabel),
             speedLabel,
         ].compactMap { $0 }.joined(separator: " · ")

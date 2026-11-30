@@ -170,7 +170,12 @@ struct ModelConfigurationView: View {
             if ModelConfigurationModel.followsCategory(category) {
                 Text(page.inheritanceStatus(category)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            if let limit = category.limit {
+            if let resolvedOrigin = category.effectiveResolved?.originLabel, !resolvedOrigin.isEmpty {
+                Text(resolvedOrigin).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let warning = category.effectiveResolved?.warning, !warning.isEmpty {
+                Text(warning).font(Theme.Font.caption).foregroundStyle(Theme.danger).lineLimit(2)
+            } else if let limit = category.limit {
                 ModelLimitLine(limit: limit, font: Theme.Font.caption)
             } else if let status = category.status, !status.isEmpty, status != "未验证" { // i18n-ignore: status value from the hub
                 Text(status).font(Theme.Font.caption).foregroundStyle(Theme.cautionText)
@@ -228,12 +233,59 @@ struct ModelPurposeEditorView: View {
                 }
             }
             if let purpose = page.purpose {
+                let resolved = purpose.effectiveResolved
+                let sameResolvedProvider = page.draft.provider == nil || page.draft.provider == purpose.effective.provider
+                let scopedResolved = sameResolvedProvider ? resolved : nil
+                let draftModelText = (page.draft.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let localDefault = listFor == listProvider ? launcherList?.localDefault : nil
+                let activeWarning: String? = {
+                    if draftModelText.isEmpty, let w = localDefault?.warning, !w.isEmpty { return w }
+                    if sameResolvedProvider, !( !draftModelText.isEmpty && resolved?.ignoredModel != nil ),
+                       let w = resolved?.warning, !w.isEmpty { return w }
+                    return nil
+                }()
+                let activeWarningTarget: String? = {
+                    if draftModelText.isEmpty, let w = localDefault?.warning, !w.isEmpty, let target = localDefault?.settingsTarget {
+                        return "agent:\(target)"
+                    }
+                    if sameResolvedProvider {
+                        return resolved?.warningTarget ?? resolved?.jumpTarget
+                    }
+                    return localDefault?.settingsTarget.map { "agent:\($0)" }
+                }()
+                let resolvedEffortCode = resolved?.effort?.isEmpty == false ? resolved?.effort : purpose.effective.effort
+                let effortModel = !draftModelText.isEmpty ? draftModelText : (page.draft.provider == nil ? (purpose.effective.model ?? resolved?.model) : (modelListProvider?.model ?? resolved?.model))
+                let effortLevels = ModelConfigurationModel.filteredEffortLevels(
+                    for: effortModel,
+                    in: listFor == listProvider ? launcherList : nil,
+                    resolved: scopedResolved,
+                    currentEffort: page.draft.effort,
+                    allowOff: purpose.kind == "api" || purpose.id == "inbox.triage"
+                )
+                let defaultEffort = ModelConfigurationModel.resolvedDefaultEffort(
+                    for: effortModel,
+                    in: listFor == listProvider ? launcherList : nil,
+                    resolved: scopedResolved
+                )
+
                 Section("In Effect") {
                     if page.followLabel != nil {
                         LabeledContent("Configuration", value: page.inheritanceStatus(purpose))
                             .accessibilityIdentifier("model-config-inheritance")
                     }
                     LabeledContent("Model [Assistant View c98e11]", value: page.modelSummary(purpose))
+                    if let resolvedEffort = resolvedEffortCode.flatMap(ModelConfigurationModel.resolvedEffortDisplay), !resolvedEffort.isEmpty {
+                        LabeledContent("Thinking Effort", value: resolvedEffort)
+                            .accessibilityIdentifier("model-config-resolved-effort")
+                    }
+                    if let originLabel = resolved?.originLabel, !originLabel.isEmpty {
+                        LabeledContent("Resolved from", value: originLabel)
+                            .accessibilityIdentifier("model-config-resolved-origin")
+                    }
+                    if let jumpTarget = ModelConfigurationModel.parseOriginJumpTarget(resolved?.jumpTarget) {
+                        originJumpLink(target: jumpTarget)
+                            .accessibilityIdentifier("model-config-origin-jump")
+                    }
                     if let mode = page.permissionModeInEffect {
                         LabeledContent("Permissions", value: SessionModes.mode(mode)?.title ?? SessionModes.listedOption(mode).title)
                             .accessibilityIdentifier("model-config-permission-in-effect")
@@ -242,6 +294,18 @@ struct ModelPurposeEditorView: View {
                         ModelLimitLine(limit: limit, font: Theme.Font.label)
                     } else if let status = purpose.status, !status.isEmpty {
                         Text(status).font(Theme.Font.label).foregroundStyle(.secondary)
+                    }
+                }
+                if let activeWarning {
+                    Section("Local Configuration Notice") {
+                        Label(activeWarning, systemImage: Theme.Icon.error)
+                            .font(Theme.Font.label)
+                            .foregroundStyle(Theme.danger)
+                            .accessibilityIdentifier("model-config-local-warning")
+                        if let jumpTarget = ModelConfigurationModel.parseOriginJumpTarget(activeWarningTarget) {
+                            originJumpLink(target: jumpTarget)
+                                .accessibilityIdentifier("model-config-warning-jump")
+                        }
                     }
                 }
                 if let policy = purpose.extensionCandidates {
@@ -260,7 +324,7 @@ struct ModelPurposeEditorView: View {
                                 ProgressView().controlSize(.small)
                             }
                         } else {
-                            TextField(String(localized: "Model (leave empty for default)"), text: optional(\.model))
+                            TextField(ModelConfigurationModel.resolvedModelDisplay(scopedResolved) ?? String(localized: "Model (leave empty for default)"), text: optional(\.model))
                                 .font(Theme.Font.body.monospaced())
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .accessibilityIdentifier("model-config-model")
@@ -278,10 +342,9 @@ struct ModelPurposeEditorView: View {
                     }
                     if page.allowsEffort {
                         Picker("Thinking Effort", selection: optional(\.effort)) {
-                            Text("Default [Model Configuration View a44f9f]").tag("")
-                            ForEach(SessionModes.startEffortLevels) { Text($0.title).tag($0.id) }
-                            if let effort = page.draft.effort, !SessionModes.startEffortLevels.contains(where: { $0.id == effort }) {
-                                Text(effort).tag(effort)
+                            Text(ModelConfigurationModel.followDefaultEffortLabel(defaultEffort)).tag("")
+                            ForEach(effortLevels, id: \.self) { level in
+                                Text(ModelConfigurationModel.resolvedEffortDisplay(level) ?? level).tag(level)
                             }
                         }
                         .lineLimit(1)
@@ -415,8 +478,30 @@ struct ModelPurposeEditorView: View {
     /// The list as a choice: Default is leaving it empty, which inherits while the provider does too.
     private var launcherChoice: LauncherModelChoice? {
         guard let list = launcherList, listFor == listProvider, !list.models.isEmpty, let purpose = page.purpose else { return nil }
-        let inherited = page.draft.provider == nil && (purpose.override.model ?? "").isEmpty ? purpose.effective.model ?? "" : ""
+        let resolvedFallback = page.draft.provider == nil ? purpose.effectiveResolved?.model : nil
+        let inherited = page.draft.provider == nil && (purpose.override.model ?? "").isEmpty ? (purpose.effective.model ?? resolvedFallback ?? "") : ""
         return LauncherModelChoice(list: list, picked: page.draft.model ?? "", configured: inherited, configuredLabel: String(localized: "Inherited"))
+    }
+
+    @ViewBuilder private func originJumpLink(target: ModelConfigurationModel.OriginJumpTarget) -> some View {
+        switch target {
+        case .purpose(let id):
+            NavigationLink(value: ModelPurposeRoute(id: id)) {
+                Text(target.buttonTitle).lineLimit(1)
+            }
+        case .agent(let kind):
+            NavigationLink {
+                ClaudeSettingsView(agent: kind)
+            } label: {
+                Text(target.buttonTitle).lineLimit(1)
+            }
+        case .providers:
+            NavigationLink {
+                ModelLaunchersView()
+            } label: {
+                Text(target.buttonTitle).lineLimit(1)
+            }
+        }
     }
 
     @ViewBuilder private func launcherModelRow(_ choice: LauncherModelChoice) -> some View {

@@ -383,18 +383,18 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
 /** One AI use: what is in effect, and its own provider, model and effort (blank: inherit). */
 @Composable
 fun ModelPurposePage(models: ModelConfiguration?, purposeId: String, onBack: () -> Unit, providers: ProviderSetup? = null, manager: String? = null,
-    machines: List<Machine> = emptyList()) {
+    machines: List<Machine> = emptyList(), onOpenOrigin: ((String) -> Unit)? = null) {
     val owner = manager?.takeIf(String::isNotBlank) ?: LocalManagerRoster.current?.defaultManagerId
         ?: persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER
     val default = LocalManagerRoster.current?.defaultManagerId
     key(models, purposeId, owner) {
-        ModelPurposeDetails(models, purposeId, onBack, remember(providers, owner, default) { providers?.namingOwner(owner, default) }, owner, machines)
+        ModelPurposeDetails(models, purposeId, onBack, remember(providers, owner, default) { providers?.namingOwner(owner, default) }, owner, machines, onOpenOrigin)
     }
 }
 
 @Composable
 private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, onBack: () -> Unit, providers: ProviderSetup?, owner: String,
-    machines: List<Machine>) {
+    machines: List<Machine>, onOpenOrigin: ((String) -> Unit)?) {
     if (models == null) {
         JListPage(title = stringResource(R.string.settings_src_model_title), onBack = onBack) { item { JNotice(stringResource(R.string.settings_src_model_demo)) } }
         return
@@ -438,12 +438,13 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
             item("about") { SettingsCaption(about, Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s).testTag("model-purpose-about")) }
         }
         if (purpose != null) {
-            effective(res, purpose, state)
+            effective(res, purpose, state, onOpenOrigin)
             extensionCandidates(state, requestedOpen, onRequested = { requestedOpen = !requestedOpen },
                 onEdit = { model.edit(state.draft.copy(candidates = it)) })
             form(res, purpose, state, onProvider = { choosingProvider = true }, onEffort = { choosingEffort = true },
                 onPermissionMode = { choosingPermissionMode = true }, onEdit = model::edit, onRestore = { save(true) },
-                onPickModel = { pickingModel = true }, onRetryModels = { scope.launch { model.loadModels(refresh = true) } })
+                onPickModel = { pickingModel = true }, onRetryModels = { scope.launch { model.loadModels(refresh = true) } },
+                onOpenOrigin = onOpenOrigin)
         }
         state.error?.let { error ->
             item("error") {
@@ -483,19 +484,31 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
         JAction(stringResource(R.string.settings_src_provider_new_more), icon = PhIcons.Plus, separatorBefore = true, onClick = { adding = true })
     }), { choosingProvider = false }, title = stringResource(R.string.settings_src_model_provider))
     if (choosingEffort && purpose != null) {
-        val efforts = ModelProfileRules.EFFORT_LEVELS
+        val effectiveModelId = state.draft.model.trim().ifEmpty {
+            if (state.draft.provider.isEmpty() || state.draft.provider == purpose.effectiveResolved?.provider) {
+                purpose.effectiveResolved?.model ?: purpose.effective.model.orEmpty()
+            } else {
+                ""
+            }
+        }
+        val sameResolvedTarget =
+            (state.draft.provider.isEmpty() || state.draft.provider == purpose.effectiveResolved?.provider) &&
+                (state.draft.model.isEmpty() || state.draft.model == purpose.effectiveResolved?.model)
+        val efforts = filteredEffortLevels(
+            modelId = effectiveModelId,
+            models = state.modelList?.models.orEmpty(),
+            resolvedEfforts = purpose.effectiveResolved?.modelEfforts?.takeIf { sameResolvedTarget },
+            currentEffort = state.draft.effort,
+        )
+        val defaultEffort = purposeDefaultEffort(purpose, state.draft.provider, state.draft.model, state.modelList)
         val current = state.draft.effort
         val actions = listOf(
-            JAction(stringResource(R.string.settings_src_model_follow_default), checked = current.isEmpty(),
+            JAction(followDefaultEffortLabel(res, defaultEffort), checked = current.isEmpty(),
                 onClick = { model.edit(state.draft.copy(effort = "")) })
         ) + efforts.map { level ->
             JAction(effortDisplayLabel(res, level), checked = current == level,
                 onClick = { model.edit(state.draft.copy(effort = level)) })
-        } + listOfNotNull(
-            current.takeIf { it.isNotEmpty() && it !in efforts }?.let { custom ->
-                JAction(custom, checked = true, onClick = {})
-            }
-        )
+        }
         JActionSheet(actions, { choosingEffort = false }, title = stringResource(R.string.settings_src_model_effort))
     }
     if (choosingPermissionMode && purpose != null) {
@@ -516,25 +529,90 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.effective(res: Resources, purpose: ModelPurpose, state: ModelPurposeState) {
+private fun androidx.compose.foundation.lazy.LazyListScope.effective(
+    res: Resources,
+    purpose: ModelPurpose,
+    state: ModelPurposeState,
+    onOpenOrigin: ((String) -> Unit)? = null,
+) {
     val providers = state.detail?.providers.orEmpty()
+    val resolved = purpose.effectiveResolved
+    val providerValue = resolved?.providerName?.takeIf(String::isNotBlank)
+        ?: (resolved?.provider ?: purpose.effective.provider)?.let { id ->
+            providers.firstOrNull { it.id == id }?.displayName ?: id
+        }
+        ?: res.getString(R.string.settings_src_state_not_configured)
+    val modelValue = resolvedModelDisplay(resolved)
+        ?: purpose.effective.model?.takeIf { it.isNotBlank() }
+        ?: res.getString(R.string.settings_src_model_provider_default)
+    val effortRaw = resolved?.effort?.takeIf(String::isNotBlank)
+        ?: purpose.effective.effort?.takeIf { it.isNotBlank() }
+    val originLabel = resolved?.originLabel?.takeIf(String::isNotBlank)
+    val jumpAction = resolved?.jumpTarget?.let { target ->
+        onOpenOrigin?.takeIf { parseOriginJumpTarget(target) != null }?.let { cb -> { cb(target) } }
+    }
+    data class EffectiveRow(
+        val key: String,
+        val labelRes: Int,
+        val value: String,
+        val subtitle: String? = null,
+        val tag: String? = null,
+        val onClick: (() -> Unit)? = null,
+    )
     val rows = listOfNotNull(
-        R.string.settings_src_model_effective_provider to (purpose.effective.provider?.let { id -> providers.firstOrNull { it.id == id }?.displayName ?: id }
-            ?: res.getString(R.string.settings_src_state_not_configured)),
-        R.string.settings_src_model_effective_model to (purpose.effective.model?.takeIf { it.isNotBlank() } ?: res.getString(R.string.settings_src_model_provider_default)),
-        purpose.effective.effort?.takeIf { it.isNotBlank() }?.let { R.string.settings_src_model_effort to effortDisplayLabel(res, it) },
-        purpose.effective.permissionMode?.takeIf { it.isNotBlank() }?.let { R.string.settings_model_profiles_permission_mode to permissionModeDisplayLabel(res, it) },
-        purpose.status?.takeIf { it.isNotBlank() }?.let { R.string.settings_src_status_header to it },
+        EffectiveRow("provider", R.string.settings_src_model_effective_provider, providerValue),
+        EffectiveRow("model", R.string.settings_src_model_effective_model, modelValue),
+        effortRaw?.let { EffectiveRow("effort", R.string.settings_src_model_effort, effortDisplayLabel(res, it)) },
+        purpose.effective.permissionMode?.takeIf { it.isNotBlank() }?.let {
+            EffectiveRow("permission", R.string.settings_model_profiles_permission_mode, permissionModeDisplayLabel(res, it))
+        },
+        originLabel?.let {
+            EffectiveRow(
+                key = "origin",
+                labelRes = R.string.settings_src_model_origin,
+                value = it,
+                subtitle = resolved.originFile?.takeIf { file -> file.isNotBlank() && file !in it },
+                tag = "model-purpose-origin",
+                onClick = jumpAction,
+            )
+        },
+        purpose.status?.takeIf { it.isNotBlank() }?.let { EffectiveRow("status", R.string.settings_src_status_header, it) },
     )
     item("effective-title") { JSectionHeader(stringResource(R.string.settings_src_model_effective)) }
-    itemsIndexed(rows, key = { _, it -> "effective-${it.first}" }) { index, (label, value) ->
-        JGroupItem(GroupPosition.of(index, rows.size)) { JRow(stringResource(label), value = value) }
+    itemsIndexed(rows, key = { _, it -> "effective-${it.key}" }) { index, row ->
+        JGroupItem(GroupPosition.of(index, rows.size)) {
+            JRow(
+                title = stringResource(row.labelRes),
+                value = row.value,
+                subtitle = row.subtitle,
+                modifier = row.tag?.let { Modifier.testTag(it) } ?: Modifier,
+                chevron = row.onClick != null,
+                onClick = row.onClick,
+            )
+        }
+    }
+    resolved?.warning?.takeIf(String::isNotBlank)?.let { warning ->
+        val warningTarget = resolved.warningTarget ?: resolved.jumpTarget
+        val warningAction = warningTarget?.let { target ->
+            onOpenOrigin?.takeIf { parseOriginJumpTarget(target) != null }?.let { cb -> { cb(target) } }
+        }
+        item("effective-warning") {
+            JNotice(
+                text = warning,
+                modifier = Modifier.padding(top = Tokens.Space.s).testTag("model-purpose-warning"),
+                status = Status.NeedsYou,
+                actionLabel = if (warningAction != null) stringResource(R.string.settings_src_model_open_origin) else null,
+                onAction = warningAction,
+            )
+        }
     }
     agentsOverrideMode(res, purpose)?.let { mode ->
         item("agents-override-mode") { SettingsCaption(mode, Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s)) }
     }
-    purpose.inheritedFrom?.takeIf { it.isNotBlank() }?.let { from ->
-        item("effective-note") { SettingsCaption(stringResource(R.string.settings_src_model_inherited_from, from), Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s)) }
+    if (originLabel == null) {
+        purpose.inheritedFrom?.takeIf { it.isNotBlank() }?.let { from ->
+            item("effective-note") { SettingsCaption(stringResource(R.string.settings_src_model_inherited_from, from), Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.s)) }
+        }
     }
 }
 
@@ -542,7 +620,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
     res: Resources, purpose: ModelPurpose, state: ModelPurposeState, onProvider: () -> Unit,
     onEffort: () -> Unit, onPermissionMode: () -> Unit,
     onEdit: (persona.core.contracts.api.ModelConfigurationDraft) -> Unit, onRestore: () -> Unit,
-    onPickModel: () -> Unit, onRetryModels: () -> Unit,
+    onPickModel: () -> Unit, onRetryModels: () -> Unit, onOpenOrigin: ((String) -> Unit)? = null,
 ) {
     val draft = state.draft
     val editable = !state.busy
@@ -590,9 +668,29 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
             }
         }
     }
+    if (state.picksModel) {
+        val localDefault = state.modelList?.localDefault
+        val localWarning = localDefault?.warning?.takeIf { it.isNotBlank() && it != purpose.effectiveResolved?.warning }
+        if (localWarning != null) {
+            item("local-default-warning") {
+                val target = localDefault.settingsTarget
+                val action = target?.let { t ->
+                    onOpenOrigin?.takeIf { parseOriginJumpTarget(t) != null }?.let { cb -> { cb(t) } }
+                }
+                JNotice(
+                    text = localWarning,
+                    modifier = Modifier.padding(top = Tokens.Space.s).testTag("model-purpose-local-warning"),
+                    status = Status.NeedsYou,
+                    actionLabel = if (action != null) stringResource(R.string.settings_src_model_open_origin) else null,
+                    onAction = action,
+                )
+            }
+        }
+    }
     if (showsEffort(purpose, state.provider)) item("effort") {
+        val defaultEffort = purposeDefaultEffort(purpose, draft.provider, draft.model, state.modelList)
         val effortLabel = draft.effort.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
-            ?: stringResource(R.string.settings_src_model_follow_default)
+            ?: followDefaultEffortLabel(res, defaultEffort)
         JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m)) {
             JRow(stringResource(R.string.settings_src_model_effort), value = effortLabel, enabled = editable, onClick = onEffort)
         }

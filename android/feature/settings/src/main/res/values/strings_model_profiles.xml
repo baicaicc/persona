@@ -99,4 +99,5 @@
     <string name="settings_model_profiles_field_haiku_model">Haiku model</string>
     <string name="settings_model_profiles_field_fable_model">Fable model</string>
     <string name="settings_model_profiles_field_effort">Thinking effort</string>
+    <string name="settings_model_profiles_purpose_follow_default_value">Follow default (%1$s)</string>
 </resources>

@@ -98,6 +98,8 @@ data class ModelProfile(
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("active") val active: Boolean = false,
     @SerialName("changes") val changes: List<String> = emptyList(),
+    @SerialName("purposes_resolved") val purposesResolved: Map<String, ResolvedBinding> = emptyMap(),
+    @SerialName("tiers_resolved") val tiersResolved: Map<String, ResolvedBinding> = emptyMap(),
 ) {
     val displayName: String get() = name.ifBlank { id }
 }
@@ -134,6 +136,7 @@ data class ModelProfileSaveInput(
     val launchers: Map<String, ModelProfileLauncherModels>? = null,
     val tiers: Map<String, ModelProfileTier>? = null,
     val capture: Boolean = false,
+    val pinResolved: Boolean = false,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("revision", revision)
@@ -162,6 +165,7 @@ data class ModelProfileSaveInput(
             })
         }
         if (capture) put("capture", true)
+        if (pinResolved) put("pin_resolved", true)
     }
 
     companion object {
@@ -176,6 +180,7 @@ data class ModelProfileSaveInput(
                 name = name.trim(),
                 description = description?.trim().orEmpty(),
                 capture = true,
+                pinResolved = true,
             )
     }
 }

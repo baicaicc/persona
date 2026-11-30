@@ -83,7 +83,11 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	}
 	if h != nil && !n.usesAgyPane(ctx, name, agentType) {
 		res, _ := launcherModelsOf(h, runtimeName)
-		return n.liveRuntimeModels(ctx, h, runtimeName, name, refresh, res)
+		res, err := n.liveRuntimeModels(ctx, h, runtimeName, name, refresh, res)
+		if err != nil {
+			return res, err
+		}
+		return n.withLocalModelsOverlay(name, res), nil
 	}
 	agent := n.launcherModelsAgent(ctx, name, agentType)
 	if agent == ompAgent {
@@ -140,8 +144,11 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 		if listErr != nil {
 			return nil, listErr
 		}
+		_, managed := n.managedLauncher(name)
 		if agent == "codex" && name == "codex" && len(models) == 0 {
 			models = readCodexHomeModels(n.codexHome())
+		} else if agent == "codex" && !managed {
+			models = applyCodexConfigDefaults(n.codexHome(), models)
 		}
 		res.Models = withGatewayModels(models, gateway)
 		launcherModelsCache.Lock()
@@ -158,19 +165,28 @@ func (n *Node) launcherModels(ctx context.Context, name, agentType string, refre
 	if ok && !refresh {
 		switch age := time.Since(at); {
 		case age < launcherModelsTTL:
-			return cached, nil
+			return n.withLocalModelsOverlay(name, cached), nil
 		case age < launcherModelsStale:
 			// The kept list now, a fresh one for the next ask; an ask already running is joined, not repeated. A failed
 			// one leaves the kept list as it was.
 			launcherModelsCache.flight.DoChan(key, ask)
-			return cached, nil
+			return n.withLocalModelsOverlay(name, cached), nil
 		}
 	}
 	v, err, _ := launcherModelsCache.flight.Do(key, ask)
 	if err != nil {
 		return proto.LauncherModels{}, err
 	}
-	return v.(proto.LauncherModels), nil
+	return n.withLocalModelsOverlay(name, v.(proto.LauncherModels)), nil
+}
+
+func (n *Node) withLocalModelsOverlay(name string, res proto.LauncherModels) proto.LauncherModels {
+	_, managed := n.managedLauncher(name)
+	if res.Agent == "codex" && !managed {
+		res.Models = applyCodexConfigDefaults(n.codexHome(), res.Models)
+	}
+	res.LocalDefault = n.localCLIDefault(res.Agent, name, res.Models)
+	return res
 }
 
 // knownLauncher: asking a launcher for its models runs it under the login shell, so only what this machine offers as a

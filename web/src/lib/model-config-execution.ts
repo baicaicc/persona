@@ -4,9 +4,82 @@ import { SUPERVISE_PURPOSE } from "./background-supervisor";
 import { api, enc } from "./api";
 import { MANAGER_HEADER } from "./manager-choice";
 import type { CandidateUpdate } from "./model-candidates";
-import { modelSummary, providerAgent, providerName, RUNTIMES, runtimeLabel, type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody } from "./model-config";
+import type { LocalCLIDefault } from "./launcher-models";
+import { modelSummary, providerAgent, providerName, RUNTIMES, runtimeLabel, type ModelBinding, type ModelConfigurationBody, type ModelDraft, type ModelProvider, type ModelPurpose, type ModelPurposeBody, type ResolvedBinding } from "./model-config";
 import { listedModeOption, PERMISSION_MODES, type ModeOption } from "./session-actions";
 import type { Machine } from "./types";
+
+export type JumpTarget =
+  | { kind: "purpose"; id: string }
+  | { kind: "agent"; tab: string }
+  | { kind: "providers" };
+
+export function parseJumpTarget(target?: string): JumpTarget | null {
+  if (!target) return null;
+  if (target === "providers") return { kind: "providers" };
+  if (target.startsWith("purpose:") && target.length > "purpose:".length) {
+    return { kind: "purpose", id: target.slice("purpose:".length) };
+  }
+  if (target.startsWith("agent:") && target.length > "agent:".length) {
+    return { kind: "agent", tab: target.slice("agent:".length) };
+  }
+  return null;
+}
+
+export function resolvedModelDisplay(resolved?: Pick<ResolvedBinding, "model" | "model_name">): string {
+  const model = resolved?.model?.trim() ?? "";
+  const name = resolved?.model_name?.trim() ?? "";
+  if (name && model && name !== model) return `${name} (${model})`;
+  return name || model;
+}
+
+export function resolvedBindingDisplay(
+  resolved?: ResolvedBinding,
+  effortLabel?: (effort: string) => string,
+): string {
+  if (!resolved) return "";
+  const model = resolvedModelDisplay(resolved);
+  const effort = resolved.effort?.trim()
+    ? (effortLabel ? effortLabel(resolved.effort.trim()) : resolved.effort.trim())
+    : "";
+  return [model, effort].filter(Boolean).join(" · ");
+}
+
+export function resolvedFollowLabel(
+  baseLabel: string,
+  resolved?: ResolvedBinding,
+  effortLabel?: (effort: string) => string,
+): string {
+  const detail = resolvedBindingDisplay(resolved, effortLabel);
+  return detail ? `${baseLabel} (${detail})` : baseLabel;
+}
+
+export function resolvedProviderDisplay(resolved?: ResolvedBinding, providers?: ModelProvider[]): string {
+  if (!resolved) return "";
+  return resolved.provider_name || (resolved.provider ? providerName(resolved.provider, providers) ?? resolved.provider : "");
+}
+
+export function resolvedPurposeRowSummary(
+  p: ModelPurpose,
+  providers?: ModelProvider[],
+  effortLabel?: (effort: string) => string,
+): string {
+  const er = p.effective_resolved;
+  if (!er) return modelSummary(p, providers);
+  const prov = resolvedProviderDisplay(er, providers) || providerName(p.effective?.provider, providers);
+  const detail = resolvedBindingDisplay(er, effortLabel);
+  const summary = [prov, detail].filter(Boolean).join(" · ");
+  return summary || modelSummary(p, providers);
+}
+
+export function resolvedEffortFallback(
+  inheritedEffort: string | undefined,
+  resolved?: ResolvedBinding,
+  localDefault?: LocalCLIDefault,
+): string | undefined {
+  const candidate = inheritedEffort || resolved?.effort || localDefault?.effort;
+  return candidate?.trim() || undefined;
+}
 
 /** Older hubs omit launch; keep their known launcher purposes readable without using inheritance-group names. */
 export function purposeLaunch(p: ModelPurpose): ModelPurpose["launch"] {

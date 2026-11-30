@@ -291,17 +291,29 @@ internal fun ModelProfileDetailPage(
             }
         } else {
             itemsIndexed(tiers, key = { _, (name, _) -> "detail-tier-$name" }) { index, (name, tier) ->
-                val launcherLabel = providers.firstOrNull { it.id == "launcher.${tier.launcher}" }?.displayName ?: tier.launcher
+                val resolved = profile.tiersResolved[name]
+                val launcherLabel = resolved?.providerName?.takeIf(String::isNotBlank)
+                    ?: providers.firstOrNull { it.id == "launcher.${tier.launcher}" }?.displayName
+                    ?: tier.launcher
+                val modelShown = resolvedModelDisplay(resolved) ?: tier.model?.takeIf(String::isNotBlank)
+                val effortShown = (resolved?.effort?.takeIf(String::isNotBlank) ?: tier.effort?.takeIf(String::isNotBlank))
+                    ?.let { effortDisplayLabel(res, it) }
                 val runs = listOfNotNull(
                     launcherLabel.takeIf(String::isNotBlank),
-                    tier.model?.takeIf(String::isNotBlank),
-                    tier.effort?.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) },
+                    modelShown,
+                    effortShown,
                     tier.permissionMode?.takeIf(String::isNotBlank)?.let { permissionModeDisplayLabel(res, it) },
                     tier.speed?.takeIf { it == "fast" || it == "ultrafast" }?.let { tierSpeedDisplayLabel(res, it) },
                 ).joinToString(" · ")
-                val subtitle = listOfNotNull(runs.takeIf(String::isNotBlank), tier.description?.takeIf(String::isNotBlank)).joinToString("\n")
+                val statusOrOrigin = resolved?.warning?.takeIf(String::isNotBlank)
+                    ?: resolved?.originLabel?.takeIf(String::isNotBlank)
+                val subtitle = listOfNotNull(
+                    runs.takeIf(String::isNotBlank),
+                    statusOrOrigin,
+                    tier.description?.takeIf(String::isNotBlank),
+                ).joinToString("\n")
                 JGroupItem(GroupPosition.of(index, tiers.size)) {
-                    JRow(title = name, subtitle = subtitle, subtitleLines = 3, chevron = false)
+                    JRow(title = name, subtitle = subtitle, subtitleLines = 4, chevron = false)
                 }
             }
         }
@@ -319,20 +331,29 @@ internal fun ModelProfileDetailPage(
             }
         } else {
             itemsIndexed(purposeEntries, key = { _, (id, _) -> "detail-purpose-$id" }) { index, (id, binding) ->
-                val providerLabel = binding.provider?.takeIf(String::isNotBlank)?.let { pid ->
-                    providers.firstOrNull { it.id == pid }?.displayName ?: pid
-                } ?: res.getString(R.string.settings_model_profiles_purpose_follow_default)
-                val summary = listOfNotNull(
+                val resolved = profile.purposesResolved[id]
+                val providerLabel = resolved?.providerName?.takeIf(String::isNotBlank)
+                    ?: binding.provider?.takeIf(String::isNotBlank)?.let { pid ->
+                        providers.firstOrNull { it.id == pid }?.displayName ?: pid
+                    }
+                    ?: res.getString(R.string.settings_model_profiles_purpose_follow_default)
+                val modelShown = resolvedModelDisplay(resolved) ?: binding.model?.takeIf(String::isNotBlank)
+                val effortShown = (resolved?.effort?.takeIf(String::isNotBlank) ?: binding.effort?.takeIf(String::isNotBlank))
+                    ?.let { effortDisplayLabel(res, it) }
+                val runs = listOfNotNull(
                     providerLabel,
-                    binding.model?.takeIf(String::isNotBlank),
-                    binding.effort?.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) },
+                    modelShown,
+                    effortShown,
                     binding.permissionMode?.takeIf(String::isNotBlank)?.let { permissionModeDisplayLabel(res, it) },
                 ).joinToString(" · ")
+                val statusOrOrigin = resolved?.warning?.takeIf(String::isNotBlank)
+                    ?: resolved?.originLabel?.takeIf(String::isNotBlank)
+                val summary = listOfNotNull(runs, statusOrOrigin).joinToString("\n")
                 JGroupItem(GroupPosition.of(index, purposeEntries.size)) {
                     JRow(
                         title = profilePurposeLabel(res, id, catalogPurposes),
                         subtitle = summary,
-                        subtitleLines = 2,
+                        subtitleLines = 3,
                         chevron = false,
                     )
                 }
@@ -1049,6 +1070,7 @@ internal fun ModelProfileEditorPage(
 
     ModelProfilePickerSheets(
         picker = picker,
+        profile = profile,
         draft = draft,
         catalogPurposes = catalogPurposes,
         providers = providers,
@@ -1066,6 +1088,7 @@ internal fun ModelProfileEditorPage(
 @Composable
 private fun ModelProfilePickerSheets(
     picker: ProfilePicker?,
+    profile: ModelProfile?,
     draft: ModelProfileDraft,
     catalogPurposes: List<ModelPurpose>,
     providers: List<ModelProvider>,
@@ -1107,13 +1130,43 @@ private fun ModelProfilePickerSheets(
         is ProfilePicker.PurposeEffort -> {
             val purposeId = picker.purposeId
             val current = draft.purposes[purposeId] ?: ModelProfilePurposeDraft()
+            val req = profilePurposeModelRequest(purposeId, current, catalogPurposes, providers, models, providersApi)
+            val list = req?.let { modelState.lists[it.key] }
+            val catalogPurpose = catalogPurposes.firstOrNull { it.id == purposeId }
+            val profileResolved = profile?.purposesResolved?.get(purposeId)
+            val resolvedBinding = profileResolved ?: catalogPurpose?.effectiveResolved
+            val effectiveModelId = current.model.trim().ifEmpty {
+                resolvedBinding?.model ?: catalogPurpose?.effective?.model.orEmpty()
+            }
+            val efforts = filteredEffortLevels(
+                modelId = effectiveModelId,
+                models = list?.models.orEmpty(),
+                resolvedEfforts = resolvedBinding?.modelEfforts,
+                currentEffort = current.effort,
+            )
+            val savedEffortBlank = profile?.purposes?.get(purposeId)?.effort.isNullOrBlank()
+            val sameProviderAndModel = current.provider.trim() == (profile?.purposes?.get(purposeId)?.provider.orEmpty()) &&
+                current.model.trim() == (profile?.purposes?.get(purposeId)?.model.orEmpty())
+            val defaultEffort = resolvedDefaultEffort(
+                modelId = effectiveModelId,
+                models = list?.models.orEmpty(),
+                resolved = if (savedEffortBlank && sameProviderAndModel) profileResolved else catalogPurpose?.effectiveResolved?.takeIf {
+                    catalogPurpose.override.effort.isNullOrBlank() && current.provider.isEmpty() && current.model.isEmpty()
+                },
+                localDefault = list?.localDefault,
+            )
             val actions = listOf(
                 JAction(
-                    stringResource(R.string.settings_model_profiles_purpose_follow_default),
+                    followDefaultEffortLabel(
+                        res,
+                        defaultEffort,
+                        baseResId = R.string.settings_model_profiles_purpose_follow_default,
+                        formattedResId = R.string.settings_model_profiles_purpose_follow_default_value,
+                    ),
                     checked = current.effort.isEmpty(),
                     onClick = { onUpdatePurpose(purposeId) { it.copy(effort = "") } },
                 )
-            ) + ModelProfileRules.EFFORT_LEVELS.map { level ->
+            ) + efforts.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
                     checked = current.effort == level,
@@ -1166,13 +1219,38 @@ private fun ModelProfilePickerSheets(
         is ProfilePicker.TierEffort -> {
             val tierKey = picker.tierKey
             val current = draft.tiers.firstOrNull { it.key == tierKey }
+            val tierName = current?.name?.trim().orEmpty().ifEmpty { current?.originalName.orEmpty() }
+            val req = current?.let { profileTierModelRequest(it.launcher, catalogPurposes, providers, models, providersApi) }
+            val list = req?.let { modelState.lists[it.key] }
+            val resolvedBinding = tierName.takeIf(String::isNotEmpty)?.let { profile?.tiersResolved?.get(it) }
+            val effectiveModelId = current?.model?.trim().orEmpty().ifEmpty {
+                resolvedBinding?.model.orEmpty()
+            }
+            val efforts = filteredEffortLevels(
+                modelId = effectiveModelId,
+                models = list?.models.orEmpty(),
+                resolvedEfforts = resolvedBinding?.modelEfforts,
+                currentEffort = current?.effort,
+            )
+            val savedTierEffortBlank = tierName.takeIf(String::isNotEmpty)?.let { profile?.tiers?.get(it)?.effort.isNullOrBlank() } ?: true
+            val defaultEffort = resolvedDefaultEffort(
+                modelId = effectiveModelId,
+                models = list?.models.orEmpty(),
+                resolved = resolvedBinding?.takeIf { savedTierEffortBlank && current?.model.orEmpty() == resolvedBinding.model.orEmpty() },
+                localDefault = list?.localDefault,
+            )
             val actions = listOf(
                 JAction(
-                    stringResource(R.string.settings_model_profiles_purpose_follow_default),
+                    followDefaultEffortLabel(
+                        res,
+                        defaultEffort,
+                        baseResId = R.string.settings_model_profiles_purpose_follow_default,
+                        formattedResId = R.string.settings_model_profiles_purpose_follow_default_value,
+                    ),
                     checked = current?.effort.isNullOrEmpty(),
                     onClick = { onUpdateTier(tierKey) { it.copy(effort = "") } },
                 )
-            ) + ModelProfileRules.EFFORT_LEVELS.map { level ->
+            ) + efforts.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
                     checked = current?.effort == level,

@@ -878,6 +878,27 @@ nonisolated struct UnavailableLauncher: Codable, Identifiable, Hashable, Sendabl
     }
 }
 
+/// Local CLI configuration defaults reported for an unmanaged launcher without exposing host paths.
+nonisolated struct LocalCLIDefault: Codable, Hashable, Sendable {
+    var model: String?
+    var modelName: String?
+    var effort: String?
+    var originFile: String?
+    var settingsTarget: String?
+    var warning: String?
+    var ignoredModel: String?
+    var suggestedModel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case model, effort, warning
+        case modelName = "model_name"
+        case originFile = "origin_file"
+        case settingsTarget = "settings_target"
+        case ignoredModel = "ignored_model"
+        case suggestedModel = "suggested_model"
+    }
+}
+
 /// What a launcher's agent offers in its own /model menu (`GET /api/v1/machines/{id}/launchers/{name}/models`,
 /// docs/assistant/model-config.md「Choosing a model for a new Agent」): Claude Code's aliases and its gateway's models, or Codex's model/list.
 nonisolated struct LauncherModels: Codable, Hashable, Sendable {
@@ -892,10 +913,12 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
 
     /// The node confirms this launcher and host can honor a model for this start. Absent on older nodes.
     var supportsStartModel: Bool? = nil
+    var localDefault: LocalCLIDefault? = nil
 
     enum CodingKeys: String, CodingKey {
         case agent, models, locked, machine
         case supportsStartModel = "supports_start_model"
+        case localDefault = "local_default"
     }
 
     /// The agent takes a model ID typed by hand (#1644): Claude Code's `--model` / `/model` and Codex's `--model` take any

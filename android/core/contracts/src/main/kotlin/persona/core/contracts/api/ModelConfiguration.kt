@@ -93,6 +93,7 @@ data class ProviderModels(
     val models: List<AgentModel> = emptyList(),
     val locked: String? = null,
     val machine: String = "",
+    @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
 )
 
 /** The hub predates unified model configuration (its routes answer 404 without an error body). */
@@ -106,6 +107,25 @@ sealed interface ModelPurposeSave {
     /** The revision moved on (another device saved first); the draft is kept and nothing was written. */
     data object Conflict : ModelPurposeSave
 }
+
+@KeepGeneratedSerializer
+@Serializable(with = ResolvedBindingSerializer::class)
+data class ResolvedBinding(
+    @SerialName("provider") val provider: String? = null,
+    @SerialName("provider_name") val providerName: String? = null,
+    @SerialName("model") val model: String? = null,
+    @SerialName("model_name") val modelName: String? = null,
+    @SerialName("effort") val effort: String? = null,
+    @SerialName("origin_kind") val originKind: String? = null,
+    @SerialName("origin_label") val originLabel: String? = null,
+    @SerialName("origin_file") val originFile: String? = null,
+    @SerialName("jump_target") val jumpTarget: String? = null,
+    @SerialName("warning") val warning: String? = null,
+    @SerialName("warning_target") val warningTarget: String? = null,
+    @SerialName("ignored_model") val ignoredModel: String? = null,
+    @SerialName("suggested_model") val suggestedModel: String? = null,
+    @SerialName("model_efforts") val modelEfforts: List<String> = emptyList(),
+)
 
 @KeepGeneratedSerializer
 @Serializable(with = ModelBindingSerializer::class)
@@ -162,6 +182,7 @@ data class ModelPurpose(
     @SerialName("provider_ids") val providerIds: List<String>? = null,
     /** Candidate chains for an extension's own purpose. Older hubs omit this field. */
     val candidates: ModelCandidates? = null,
+    @SerialName("effective_resolved") val effectiveResolved: ResolvedBinding? = null,
 ) {
     val displayName: String get() = name.ifBlank { id }
 
@@ -243,6 +264,7 @@ data class ModelConfigurationDraft(
     }
 }
 
+object ResolvedBindingSerializer : WireSerializer<ResolvedBinding>(ResolvedBinding.generatedSerializer())
 object ModelBindingSerializer : WireSerializer<ModelBinding>(ModelBinding.generatedSerializer())
 object ModelProviderSerializer : WireSerializer<ModelProvider>(ModelProvider.generatedSerializer())
 object ModelPurposeSerializer : WireSerializer<ModelPurpose>(ModelPurpose.generatedSerializer())

@@ -6,8 +6,8 @@ import { api } from "../../lib/api";
 import { launcherBindingState, useCanonicalLauncherBinding } from "../../lib/launcher-model-binding";
 import { takesEffort } from "../../lib/launcher-models";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { providerAgent, type ModelBinding, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
-import { chooseProvider, effortOffered, modelConfiguration, permissionModesForLauncher, permissionModesForProvider, supportsField } from "../../lib/model-config-execution";
+import { providerAgent, type ModelBinding, type ModelProvider, type ModelPurpose, type ResolvedBinding } from "../../lib/model-config";
+import { chooseProvider, effortOffered, modelConfiguration, permissionModesForLauncher, permissionModesForProvider, resolvedEffortFallback, resolvedModelDisplay, resolvedProviderDisplay, supportsField } from "../../lib/model-config-execution";
 import {
   draftToProfileInput,
   isProfileDraftDirty,
@@ -409,6 +409,7 @@ export function ModelProfileEditor({
                 title={categoryTitle(id, purposes)}
                 purpose={catalogPurpose}
                 parent={purposes.find((p) => p.id === catalogPurpose.parent)?.effective}
+                resolved={profile.purposes_resolved?.[id]}
                 providers={providers}
                 chatEffortKnown={chatEffortKnown}
                 manager={manager}
@@ -509,6 +510,7 @@ export function ModelProfileEditor({
               <TierEditorCard
                 key={tier.key}
                 tier={tier}
+                resolved={profile.tiers_resolved?.[tier.originalName ?? tier.name]}
                 providers={providers}
                 launcherProviders={launcherProviders}
                 providerNames={providerNames}
@@ -584,6 +586,7 @@ function PurposeBindingCard({
   title,
   purpose,
   parent,
+  resolved,
   providers,
   chatEffortKnown,
   manager,
@@ -595,6 +598,7 @@ function PurposeBindingCard({
   title: string;
   purpose: ModelPurpose;
   parent?: ModelBinding;
+  resolved?: ResolvedBinding;
   providers: ModelProvider[];
   chatEffortKnown: boolean;
   manager: string;
@@ -617,10 +621,16 @@ function PurposeBindingCard({
   const effortAllowed = effortOffered(purpose, chosen, effectiveProvider, false, chatEffortKnown);
   const chosenAgent = launcherList.list?.agent || providerAgent(chosen, runsOn);
   const permissionModes = !isDirectApi ? permissionModesForProvider(purpose, chosen, chosenAgent) : [];
+  const sameResolvedProvider = !entry.provider || entry.provider === resolved?.provider;
   const followed: ModelBinding = {
-    model: (runsOn === inherited.provider ? inherited.model : undefined) || chosen?.model,
-    effort: runsOn === inherited.provider ? inherited.effort : chosen?.effort,
+    model: (runsOn === inherited.provider ? inherited.model : undefined) || chosen?.model || (sameResolvedProvider ? resolved?.model : undefined),
+    effort: (runsOn === inherited.provider ? inherited.effort : undefined) || chosen?.effort || (sameResolvedProvider ? resolved?.effort : undefined),
   };
+  const resolvedDefaultEffort = resolvedEffortFallback(
+    followed.effort,
+    sameResolvedProvider ? resolved : undefined,
+    launcherList.list?.local_default,
+  );
   const allowOff = purpose.kind === "api" || id === "inbox.triage";
   const binding = launcherBindingState(launcherList.list, entry, followed, {
     allowed: allowOff ? ["off", ...EFFORT_LEVELS] : EFFORT_LEVELS,
@@ -628,14 +638,19 @@ function PurposeBindingCard({
   });
   useCanonicalLauncherBinding(binding.legacy, onChange);
 
+  const resolvedDetail = !entry.provider && resolved
+    ? [resolvedProviderDisplay(resolved, providers), resolvedModelDisplay(resolved), resolved.effort && effortTitle(resolved.effort)].filter(Boolean).join(" · ")
+    : "";
   const summary = !entry.included
     ? t("settings-modelprofiles.purpose_unchanged")
     : [
         entry.provider
           ? (providers.find((v) => v.id === entry.provider)?.name ?? entry.provider)
-          : t("settings-modelprofiles.purpose_follow_default"),
-        binding.model,
-        binding.value && effortTitle(binding.value),
+          : resolvedDetail
+            ? t("settings-modelprofiles.purpose_follow_resolved", { detail: resolvedDetail })
+            : t("settings-modelprofiles.purpose_follow_default"),
+        binding.model || (entry.provider && sameResolvedProvider ? resolvedModelDisplay(resolved) : ""),
+        (binding.value && effortTitle(binding.value)) || (!entry.effort && resolvedDefaultEffort ? effortTitle(resolvedDefaultEffort) : ""),
         entry.permission_mode && modeTitle(entry.permission_mode),
       ]
         .filter(Boolean)
@@ -694,7 +709,7 @@ function PurposeBindingCard({
               error={apiModels.error}
               onReload={apiModels.reload}
               value={entry.model}
-              placeholder={chosen?.model || purpose.effective?.model || t("settings-modelconfiguration.follow_default")}
+              placeholder={(sameResolvedProvider ? resolvedModelDisplay(resolved) : "") || chosen?.model || purpose.effective?.model || t("settings-modelconfiguration.follow_default")}
               disabled={busy}
               onChange={(model) => onChange({ model })}
             />
@@ -712,7 +727,7 @@ function PurposeBindingCard({
                 defaultLabel={t("settings-modelconfiguration.follow_default")}
                 disabled={busy}
                 ariaLabel={`${title} ${t("settings-modelconfiguration.specific_model")}`}
-                placeholder={chosen?.model || purpose.effective?.model || t("settings-modelconfiguration.follow_default")}
+                placeholder={(sameResolvedProvider ? resolvedModelDisplay(resolved) : "") || chosen?.model || purpose.effective?.model || t("settings-modelconfiguration.follow_default")}
                 hint={
                   !hasPicker
                     ? t("settings-modelconfiguration.field_hint")
@@ -732,6 +747,7 @@ function PurposeBindingCard({
               discoveredModels={apiModels.models}
               model={entry.model}
               followed={followed}
+              defaultEffort={resolvedDefaultEffort}
               value={entry.effort}
               disabled={busy || launcherList.status === "loading"}
               allowOff={allowOff}
@@ -1002,6 +1018,7 @@ function matchCandidateStatus(
 
 function TierEditorCard({
   tier,
+  resolved,
   providers,
   launcherProviders,
   providerNames,
@@ -1013,6 +1030,7 @@ function TierEditorCard({
   onRemove,
 }: {
   tier: TierDraftEntry;
+  resolved?: ResolvedBinding;
   providers: ModelProvider[];
   launcherProviders: ModelProvider[];
   providerNames: Named[];
@@ -1129,6 +1147,7 @@ function TierEditorCard({
               key={candidate.key}
               tierLabel={tier.name || tier.key}
               candidate={candidate}
+              resolved={index === 0 ? resolved : undefined}
               index={index}
               total={tier.candidates.length}
               providers={providers}
@@ -1173,6 +1192,7 @@ const PROFILE_EXECUTION_SCOPE = "model-profile-editor";
 function TierCandidateCard({
   tierLabel,
   candidate,
+  resolved,
   index,
   total,
   providers,
@@ -1191,6 +1211,7 @@ function TierCandidateCard({
 }: {
   tierLabel: string;
   candidate: CandidateDraftEntry;
+  resolved?: ResolvedBinding;
   index: number;
   total: number;
   providers: ModelProvider[];
@@ -1220,7 +1241,16 @@ function TierCandidateCard({
 
   const chosenAgent = launcherList.list?.agent || providerAgent(chosenProvider, providerId);
   const permissionModes = permissionModesForLauncher(chosenProvider, chosenAgent);
-  const followed = { model: chosenProvider?.model, effort: chosenProvider?.effort };
+  const sameTierProvider = resolved?.provider === providerId;
+  const followed = {
+    model: chosenProvider?.model || (sameTierProvider ? resolved?.model : undefined),
+    effort: chosenProvider?.effort || (sameTierProvider ? resolved?.effort : undefined),
+  };
+  const tierDefaultEffort = resolvedEffortFallback(
+    followed.effort,
+    sameTierProvider ? resolved : undefined,
+    launcherList.list?.local_default,
+  );
   const binding = launcherBindingState(launcherList.list, candidate, followed, {
     allowUnknown: takesEffort(chosenAgent, chosenProvider) || chosenAgent === "codex",
   });
@@ -1356,7 +1386,7 @@ function TierCandidateCard({
           followed={followed}
           disabled={busy}
           ariaLabel={`${tierLabel} #${index + 1} ${t("settings-modelconfiguration.specific_model")}`}
-          placeholder={chosenProvider?.model || t("settings-modelconfiguration.provider_default")}
+          placeholder={(sameTierProvider ? resolvedModelDisplay(resolved) : "") || chosenProvider?.model || t("settings-modelconfiguration.provider_default")}
           onChange={(model) => onChange(binding.pickModel(model))}
         />
       </div>
@@ -1367,6 +1397,7 @@ function TierCandidateCard({
           launcherBinding={binding}
           model={candidate.model}
           followed={followed}
+          defaultEffort={tierDefaultEffort}
           value={candidate.effort}
           disabled={busy || launcherList.status === "loading"}
           onChange={(effort) => onChange(binding.pickEffort(effort))}

@@ -78,11 +78,7 @@ func (n *Node) getCodexSettings() ([]ClaudeSetting, error) {
 						// Reading must not rewrite config.toml or present an invalid model slug as applied.
 						s.Value = nil
 						s.IgnoredValue = raw
-						if sug := suggestCodexModelSlug(n.codexHome(), raw); sug != "" {
-							s.Detail = fmt.Sprintf("Saved model %q in config.toml is invalid and cannot be sent by Codex. Use %q instead, or clear it.", raw, sug)
-						} else {
-							s.Detail = fmt.Sprintf("Saved model %q in config.toml is invalid and cannot be sent by Codex. Choose a valid model ID or clear it.", raw)
-						}
+						s.Detail, _ = codexInvalidModelDetail(n.codexHome(), raw)
 						out[i] = s
 						continue
 					}

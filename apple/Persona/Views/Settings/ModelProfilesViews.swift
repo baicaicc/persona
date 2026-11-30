@@ -452,11 +452,18 @@ struct ModelProfileDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(sortedTiers, id: \.key) { name, tier in
+                        let resolvedTier = profile.tiersResolved[name]
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                             Text(name).font(Theme.Font.bodyStrong)
-                            let runs = ModelProfilesLogic.tierRunsSummary(tier, providers: providers)
+                            let runs = ModelProfilesLogic.tierRunsSummary(tier, providers: providers, resolved: resolvedTier)
                             if !runs.isEmpty {
                                 Text(runs).font(Theme.Font.caption).foregroundStyle(.secondary)
+                            }
+                            if let origin = resolvedTier?.originLabel, !origin.isEmpty {
+                                Text(origin).font(Theme.Font.caption).foregroundStyle(.secondary)
+                            }
+                            if let warning = resolvedTier?.warning, !warning.isEmpty {
+                                Text(warning).font(Theme.Font.caption).foregroundStyle(Theme.danger)
                             }
                             if let desc = ModelProfilesLogic.trim(tier.description) {
                                 Text(desc).font(Theme.Font.label).foregroundStyle(.secondary)
@@ -474,12 +481,23 @@ struct ModelProfileDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(sortedPurposes, id: \.id) { id, binding in
+                        let resolvedPurpose = profile.purposesResolved[id]
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                             Text(ModelProfilesLogic.purposeLabel(id, purposes: purposes))
                                 .font(Theme.Font.body)
-                            Text(ModelProfilesLogic.purposeSummary(binding, providers: providers))
+                            Text(ModelProfilesLogic.purposeSummary(binding, providers: providers, resolved: resolvedPurpose))
                                 .font(Theme.Font.caption)
                                 .foregroundStyle(.secondary)
+                            if let origin = resolvedPurpose?.originLabel, !origin.isEmpty {
+                                Text(origin)
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let warning = resolvedPurpose?.warning, !warning.isEmpty {
+                                Text(warning)
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(Theme.danger)
+                            }
                         }
                         .padding(.vertical, Theme.Space.xxs)
                     }
@@ -940,9 +958,11 @@ struct ModelProfileEditorView: View {
             .lineLimit(1)
 
             let request = purposeModelRequest(purposeID, entry: entry)
+            let resolvedPurpose = (entry.provider.isEmpty || entry.provider == profile.purposesResolved[purposeID]?.provider)
+                ? profile.purposesResolved[purposeID] : nil
             let inheritedModel = entry.provider.isEmpty
-                ? (catalogPurpose?.effective.model ?? "")
-                : (providers.first(where: { $0.id == entry.provider })?.model ?? "")
+                ? (catalogPurpose?.effective.model ?? resolvedPurpose?.model ?? "")
+                : (providers.first(where: { $0.id == entry.provider })?.model ?? resolvedPurpose?.model ?? "")
             profileModelField(
                 request: request,
                 model: Binding(
@@ -954,13 +974,28 @@ struct ModelProfileEditorView: View {
                 accessibilityPrefix: "purpose-model-\(purposeID)"
             )
 
+            let effortModel = entry.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? inheritedModel : entry.model
+            let purposeList = request.flatMap { modelLists[$0.key] }
+            let purposeEfforts = ModelConfigurationModel.filteredEffortLevels(
+                for: effortModel,
+                in: purposeList,
+                resolved: resolvedPurpose,
+                currentEffort: entry.effort,
+                allowOff: catalogPurpose?.kind == "api" || purposeID == "inbox.triage"
+            )
+            let defaultPurposeEffort = ModelConfigurationModel.resolvedDefaultEffort(
+                for: effortModel,
+                in: purposeList,
+                resolved: resolvedPurpose
+            )
             Picker("Thinking Effort", selection: Binding(
                 get: { draft.purposes[purposeID]?.effort ?? "" },
                 set: { next in updatePurpose(purposeID) { $0.effort = next } }
             )) {
-                Text("Follow default [Model Profiles]").tag("")
-                ForEach(ModelProfileRules.effortLevels, id: \.self) { level in
-                    Text(ModelProfilesLogic.effortLabel(level)).tag(level)
+                Text(defaultPurposeEffort.flatMap(ModelConfigurationModel.resolvedEffortDisplay).map { String(localized: "Follow default (\($0))") }
+                     ?? String(localized: "Follow default [Model Profiles]")).tag("")
+                ForEach(purposeEfforts, id: \.self) { level in
+                    Text(ModelConfigurationModel.resolvedEffortDisplay(level) ?? level).tag(level)
                 }
             }
             .lineLimit(1)
@@ -1015,7 +1050,10 @@ struct ModelProfileEditorView: View {
             .lineLimit(1)
 
             let tierRequest = tierModelRequest(current.launcher)
-            let tierDefaultModel = providers.first(where: { $0.id == "launcher.\(current.launcher)" })?.model ?? ""
+            let tierKeyResolved = current.originalName ?? current.name
+            let tierResolved = profile.tiersResolved[tierKeyResolved]?.provider == "launcher.\(current.launcher)"
+                ? profile.tiersResolved[tierKeyResolved] : nil
+            let tierDefaultModel = providers.first(where: { $0.id == "launcher.\(current.launcher)" })?.model ?? tierResolved?.model ?? ""
             profileModelField(
                 request: tierRequest,
                 model: tier.model,
@@ -1024,10 +1062,24 @@ struct ModelProfileEditorView: View {
                 accessibilityPrefix: "tier-model-\(current.id)"
             )
 
+            let tierEffortModel = current.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? tierDefaultModel : current.model
+            let tierList = tierRequest.flatMap { modelLists[$0.key] }
+            let tierEfforts = ModelConfigurationModel.filteredEffortLevels(
+                for: tierEffortModel,
+                in: tierList,
+                resolved: tierResolved,
+                currentEffort: current.effort
+            )
+            let tierDefaultEffort = ModelConfigurationModel.resolvedDefaultEffort(
+                for: tierEffortModel,
+                in: tierList,
+                resolved: tierResolved
+            )
             Picker("Thinking Effort", selection: tier.effort) {
-                Text("Follow default [Model Profiles]").tag("")
-                ForEach(ModelProfileRules.effortLevels, id: \.self) { level in
-                    Text(ModelProfilesLogic.effortLabel(level)).tag(level)
+                Text(tierDefaultEffort.flatMap(ModelConfigurationModel.resolvedEffortDisplay).map { String(localized: "Follow default (\($0))") }
+                     ?? String(localized: "Follow default [Model Profiles]")).tag("")
+                ForEach(tierEfforts, id: \.self) { level in
+                    Text(ModelConfigurationModel.resolvedEffortDisplay(level) ?? level).tag(level)
                 }
             }
             .lineLimit(1)

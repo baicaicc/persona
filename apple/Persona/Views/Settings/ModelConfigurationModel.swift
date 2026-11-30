@@ -223,9 +223,119 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         return purpose.kind == "launcher" || provider.kind != "api" || provider.api == "responses"
     }
 
+    enum OriginJumpTarget: Equatable {
+        case purpose(String)
+        case agent(AgentSettingsKind)
+        case providers
+
+        var buttonTitle: String {
+            switch self {
+            case .purpose: String(localized: "Open source setting")
+            case .agent(.codex): String(localized: "Open Codex settings")
+            case .agent(.claude): String(localized: "Open Claude Code settings")
+            case .agent(.agy): String(localized: "Open Antigravity settings")
+            case .providers: String(localized: "Open Model providers")
+            }
+        }
+    }
+
+    static func parseOriginJumpTarget(_ raw: String?) -> OriginJumpTarget? {
+        guard let raw else { return nil }
+        if raw == "providers" { return .providers }
+        if raw.hasPrefix("purpose:") {
+            let id = String(raw.dropFirst("purpose:".count))
+            return id.isEmpty ? nil : .purpose(id)
+        }
+        switch raw {
+        case "agent:codex": return .agent(.codex)
+        case "agent:claude": return .agent(.claude)
+        case "agent:agy": return .agent(.agy)
+        default: return nil
+        }
+    }
+
+    static func resolvedModelDisplay(_ resolved: ResolvedBinding?) -> String? {
+        guard let resolved else { return nil }
+        let model = resolved.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = resolved.modelName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty, !model.isEmpty, name != model {
+            return "\(name) (\(model))"
+        }
+        if !name.isEmpty { return name }
+        return model.isEmpty ? nil : model
+    }
+
+    static func resolvedEffortDisplay(_ effort: String?) -> String? {
+        guard let trimmed = effort?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if trimmed == "off" { return String(localized: "Off") }
+        return SessionModes.effortLabel(trimmed) ?? trimmed
+    }
+
+    static func resolvedDefaultEffort(for modelID: String?, in list: LauncherModels?, resolved: ResolvedBinding?) -> String? {
+        let trimmed = modelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let models = list?.models, !models.isEmpty {
+            let target = !trimmed.isEmpty ? trimmed : (resolved?.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            let row: AgentModel? = if !target.isEmpty {
+                models.first(where: { $0.id == target }) ?? models.first(where: { $0.resolved == target })
+            } else {
+                models.first(where: \.isDefault)
+            }
+            if let def = row?.defaultEffort?.trimmingCharacters(in: .whitespacesAndNewlines), !def.isEmpty {
+                return def
+            }
+        }
+        if let local = list?.localDefault?.effort?.trimmingCharacters(in: .whitespacesAndNewlines), !local.isEmpty {
+            return local
+        }
+        if let res = resolved?.effort?.trimmingCharacters(in: .whitespacesAndNewlines), !res.isEmpty {
+            return res
+        }
+        return nil
+    }
+
+    static func filteredEffortLevels(
+        for modelID: String?,
+        in list: LauncherModels?,
+        resolved: ResolvedBinding?,
+        currentEffort: String?,
+        allowOff: Bool = false
+    ) -> [String] {
+        var base: [String]? = nil
+        let trimmed = modelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let models = list?.models, !models.isEmpty {
+            let target = !trimmed.isEmpty ? trimmed : (resolved?.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            let row: AgentModel? = if !target.isEmpty {
+                models.first(where: { $0.id == target }) ?? models.first(where: { $0.resolved == target })
+            } else {
+                models.first(where: \.isDefault)
+            }
+            if let efforts = row?.efforts, !efforts.isEmpty {
+                base = efforts
+            }
+        }
+        if base == nil, let fallback = resolved?.modelEfforts, !fallback.isEmpty {
+            base = fallback
+        }
+        var levels = base ?? SessionModes.startEffortLevels.map(\.id)
+        if allowOff && !levels.contains("off") {
+            levels.insert("off", at: 0)
+        }
+        if let current = currentEffort?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty, !levels.contains(current) {
+            levels.append(current)
+        }
+        return levels
+    }
+
+    static func followDefaultEffortLabel(_ effort: String?) -> String {
+        if let title = resolvedEffortDisplay(effort) {
+            return String(localized: "Follow default (\(title))")
+        }
+        return String(localized: "Default [Model Configuration View a44f9f]")
+    }
+
     func modelSummary(_ p: ModelPurpose) -> String {
-        let model = p.effective.model
-        let effort = p.effective.effort.map { value in SessionModes.effortLevels.first { $0.id == value }?.title ?? value }
+        let model = p.effective.model.flatMap { $0.isEmpty ? nil : $0 } ?? Self.resolvedModelDisplay(p.effectiveResolved)
+        let effort = (p.effective.effort.flatMap { $0.isEmpty ? nil : $0 } ?? p.effectiveResolved?.effort).flatMap { Self.resolvedEffortDisplay($0) }
         let permission = Self.permissionModeInEffect(p).map { SessionModes.mode($0)?.title ?? SessionModes.listedOption($0).title }
         let result = [model, effort, permission].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         if !result.isEmpty { return result }

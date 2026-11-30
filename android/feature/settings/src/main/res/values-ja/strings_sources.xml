@@ -470,4 +470,7 @@
     <string name="settings_src_mail_outlook_copy_redirect">リダイレクト URI をコピー</string>
     <string name="settings_src_mail_outlook_copied">リダイレクト URI をコピーしました</string>
     <string name="settings_src_mail_outlook_steps">Outlook ログインには Microsoft Entra で自分で登録したアプリを使います（無料、一度だけ。このハブは以後それを使います）：\n1. Microsoft アカウントで entra.microsoft.com を開き、「アプリの登録」→「新規登録」；\n2. サポートされているアカウントの種類は「任意の組織ディレクトリ内のアカウントと個人の Microsoft アカウント」；\n3. リダイレクト URI のプラットフォームは「パブリック クライアント/ネイティブ (モバイルとデスクトップ)」で、上のアドレスを入力；\n4. 「認証」で「パブリック クライアント フローを許可する」を「はい」に；\n5. 「API のアクセス許可」で IMAP.AccessAsUser.All と SMTP.Send（委任）を追加；\n6. 「概要」の「アプリケーション (クライアント) ID」をここに入力。\n詳しくは docs/extensions/mail.md の「Outlook 接入方式」を参照してください。</string>
+    <string name="settings_src_model_origin">参照元</string>
+    <string name="settings_src_model_open_origin">設定を開く</string>
+    <string name="settings_src_model_follow_default_value">デフォルトに従う（%1$s）</string>
 </resources>

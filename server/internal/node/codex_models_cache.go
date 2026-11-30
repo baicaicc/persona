@@ -234,6 +234,113 @@ func suggestCodexModelSlug(home, raw string) string {
 	return ""
 }
 
+func codexInvalidModelDetail(home, raw string) (detail, sug string) {
+	sug = suggestCodexModelSlug(home, raw)
+	if sug != "" {
+		return fmt.Sprintf("Saved model %q in config.toml is invalid and cannot be sent by Codex. Use %q instead, or clear it.", raw, sug), sug
+	}
+	return fmt.Sprintf("Saved model %q in config.toml is invalid and cannot be sent by Codex. Choose a valid model ID or clear it.", raw), ""
+}
+
+// applyCodexConfigDefaults overlays top-level model and model_reasoning_effort from <home>/config.toml onto models
+// without mutating the input slice.
+func applyCodexConfigDefaults(home string, models []proto.AgentModel) []proto.AgentModel {
+	if home == "" || len(models) == 0 {
+		return models
+	}
+	cfgModel, cfgEffort := readCodexConfigDefault(home)
+	if cfgModel == "" && cfgEffort == "" {
+		return models
+	}
+	out := slices.Clone(models)
+	defIdx := -1
+	if cfgModel != "" {
+		for i := range out {
+			if out[i].ID == cfgModel {
+				defIdx = i
+				break
+			}
+		}
+		if defIdx >= 0 {
+			for i := range out {
+				out[i].Default = i == defIdx
+			}
+		}
+	}
+	if defIdx < 0 {
+		for i := range out {
+			if out[i].Default {
+				defIdx = i
+				break
+			}
+		}
+	}
+	if defIdx >= 0 && cfgEffort != "" {
+		if len(out[defIdx].Efforts) == 0 || slices.Contains(out[defIdx].Efforts, cfgEffort) {
+			out[defIdx].DefaultEffort = cfgEffort
+		}
+	}
+	return out
+}
+
+func codexLocalDefault(home string, models []proto.AgentModel) *proto.LocalCLIDefault {
+	if home == "" {
+		return nil
+	}
+	cfgModel, rawModel, cfgEffort, _ := readCodexConfigTopLevelAll(home)
+	rows := models
+	if len(rows) == 0 {
+		rows = readCodexHomeModels(home)
+	} else {
+		rows = applyCodexConfigDefaults(home, rows)
+	}
+	var defRow *proto.AgentModel
+	if cfgModel != "" {
+		for i := range rows {
+			if rows[i].ID == cfgModel {
+				defRow = &rows[i]
+				break
+			}
+		}
+	}
+	if defRow == nil {
+		for i := range rows {
+			if rows[i].Default {
+				defRow = &rows[i]
+				break
+			}
+		}
+	}
+	modelID := cfgModel
+	if modelID == "" && defRow != nil {
+		modelID = defRow.ID
+	}
+	modelName := ""
+	if defRow != nil && defRow.Name != "" && defRow.Name != modelID {
+		modelName = defRow.Name
+	}
+	effort := cfgEffort
+	if defRow != nil {
+		if defRow.DefaultEffort != "" {
+			effort = defRow.DefaultEffort
+		} else if effort != "" && len(defRow.Efforts) > 0 && !slices.Contains(defRow.Efforts, effort) {
+			effort = ""
+		}
+	}
+	out := &proto.LocalCLIDefault{
+		Model:          modelID,
+		ModelName:      modelName,
+		Effort:         effort,
+		OriginFile:     "~/.codex/config.toml",
+		SettingsTarget: "codex",
+	}
+	if rawModel != "" && cfgModel == "" {
+		out.IgnoredModel = rawModel
+		out.Warning, out.SuggestedModel = codexInvalidModelDetail(home, rawModel)
+	}
+	return out
+}
+
 // validateCodexConfigModel fails fast when <home>/config.toml sets a non-empty `model` that is not a valid slug.
 func validateCodexConfigModel(home string) error {
 	raw := readCodexConfigRawModel(home)
@@ -302,7 +409,7 @@ func readCodexHomeModels(home string) []proto.AgentModel {
 	if !hasDefault && len(out) > 0 {
 		out[0].Default = true
 	}
-	return out
+	return applyCodexConfigDefaults(home, out)
 }
 
 // readCodexHomeModelEfforts reads effort metadata (including hidden models) from <home>/models_cache.json.
@@ -367,6 +474,10 @@ func (n *Node) codexAppLauncherModels(ctx context.Context, refresh bool) (proto.
 		return res, nil
 	}
 	finish := func(res proto.LauncherModels) proto.LauncherModels {
+		if home != "" {
+			res.Models = applyCodexConfigDefaults(home, res.Models)
+			res.LocalDefault = codexLocalDefault(home, res.Models)
+		}
 		if !codexDesktopBusAvailable(home) {
 			res.Locked = codexAppModelLocked
 		}

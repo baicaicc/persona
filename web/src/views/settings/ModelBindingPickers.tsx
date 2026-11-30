@@ -269,6 +269,7 @@ export function ProfileEffortSelect({
   discoveredModels = [],
   model,
   followed,
+  defaultEffort,
   value,
   disabled,
   allowOff = false,
@@ -279,6 +280,7 @@ export function ProfileEffortSelect({
   discoveredModels?: ProviderModel[];
   model: string;
   followed?: ModelBinding;
+  defaultEffort?: string;
   value: string;
   disabled?: boolean;
   allowOff?: boolean;
@@ -297,11 +299,20 @@ export function ProfileEffortSelect({
       <DirectEffortSelect
         state={filteredState}
         value={value}
+        inherited={defaultEffort ?? followed?.effort}
         disabled={!!disabled}
         onChange={onChange}
       />
     );
   }
 
-  return <LauncherEffortSelect {...launcherBinding} className={pickerInputClass} disabled={disabled} onChange={onChange} />;
+  return (
+    <LauncherEffortSelect
+      {...launcherBinding}
+      defaultEffort={launcherBinding.defaultEffort || defaultEffort}
+      className={pickerInputClass}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
 }
