@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,12 +107,23 @@ func readCodexConfigDefault(home string) (model, effort string) {
 
 // readCodexConfigTopLevel reads top-level `model`, `model_reasoning_effort`, and `model_catalog_json` from <home>/config.toml without touching it.
 func readCodexConfigTopLevel(home string) (model, effort, catalog string) {
+	model, _, effort, catalog = readCodexConfigTopLevelAll(home)
+	return model, effort, catalog
+}
+
+// readCodexConfigRawModel reads the raw top-level `model` from <home>/config.toml, even when it fails ValidModelID.
+func readCodexConfigRawModel(home string) string {
+	_, rawModel, _, _ := readCodexConfigTopLevelAll(home)
+	return rawModel
+}
+
+func readCodexConfigTopLevelAll(home string) (model, rawModel, effort, catalog string) {
 	if home == "" {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	f, err := os.Open(filepath.Join(home, "config.toml"))
 	if err != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -138,8 +150,11 @@ func readCodexConfigTopLevel(home string) (model, effort, catalog string) {
 		v = strings.Trim(v, `"'`)
 		switch k {
 		case "model":
+			rawModel = v
 			if proto.ValidModelID(v) {
 				model = v
+			} else {
+				model = ""
 			}
 		case "model_reasoning_effort":
 			effort = v
@@ -147,7 +162,94 @@ func readCodexConfigTopLevel(home string) (model, effort, catalog string) {
 			catalog = v
 		}
 	}
-	return model, effort, catalog
+	return model, rawModel, effort, catalog
+}
+
+func hyphenateSlugKey(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), "-")
+}
+
+func matchCachedModelSlug(entries []codexCachedModel, query string, visibleOnly bool) string {
+	for _, m := range entries {
+		if visibleOnly && !m.visible() {
+			continue
+		}
+		id := m.modelID()
+		if id == "" || !proto.ValidModelID(id) {
+			continue
+		}
+		if strings.EqualFold(query, id) ||
+			strings.EqualFold(query, strings.TrimSpace(m.DisplayName)) ||
+			strings.EqualFold(query, strings.TrimSpace(m.DisplayNameCamel)) {
+			return id
+		}
+	}
+	key := hyphenateSlugKey(query)
+	if key == "" {
+		return ""
+	}
+	for _, m := range entries {
+		if visibleOnly && !m.visible() {
+			continue
+		}
+		id := m.modelID()
+		if id == "" || !proto.ValidModelID(id) {
+			continue
+		}
+		if key == strings.ToLower(id) ||
+			key == hyphenateSlugKey(m.DisplayName) ||
+			key == hyphenateSlugKey(m.DisplayNameCamel) {
+			return id
+		}
+	}
+	return ""
+}
+
+// suggestCodexModelSlug suggests a valid model ID when raw appears to be a display name or contains outer spaces.
+func suggestCodexModelSlug(home, raw string) string {
+	if raw == "" || proto.ValidModelID(raw) {
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if home != "" {
+		if entries, ok := readCodexCacheEntries(home); ok {
+			if hit := matchCachedModelSlug(entries, trimmed, true); hit != "" {
+				return hit
+			}
+			if hit := matchCachedModelSlug(entries, trimmed, false); hit != "" {
+				return hit
+			}
+		}
+	}
+	if proto.ValidModelID(trimmed) {
+		return trimmed
+	}
+	cand := hyphenateSlugKey(trimmed)
+	if cand != "" && cand != trimmed && proto.ValidModelID(cand) {
+		return cand
+	}
+	return ""
+}
+
+// validateCodexConfigModel fails fast when <home>/config.toml sets a non-empty `model` that is not a valid slug.
+func validateCodexConfigModel(home string) error {
+	raw := readCodexConfigRawModel(home)
+	if raw == "" || proto.ValidModelID(raw) {
+		return nil
+	}
+	data := map[string]any{"model": raw}
+	sug := suggestCodexModelSlug(home, raw)
+	var msg string
+	if sug != "" {
+		data["suggestion"] = sug
+		msg = fmt.Sprintf("Codex config.toml sets invalid model %q (use slug %q instead). Fix it in Settings › Codex Settings or pick an explicit model.", raw, sug)
+	} else {
+		msg = fmt.Sprintf("Codex config.toml sets invalid model %q. Fix it in Settings › Codex Settings or pick an explicit model.", raw)
+	}
+	return refusal("codex_invalid_config_model", msg, data)
 }
 
 // readCodexHomeModels reads visible models from <home>/models_cache.json and <home>/config.toml as a local fallback when

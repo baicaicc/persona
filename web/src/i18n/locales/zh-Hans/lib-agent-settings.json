@@ -105,5 +105,7 @@
   "setting_agentMode_detail": "auto 模式会自动批准安全操作，必要时仍会询问你。完全跳过审批由工具权限控制。",
   "setting_service_tier": "速度",
   "setting_service_tier_detail": "Fast 模式会增加用量或费用，适用于支持该模式的新建 Codex 会话。",
-  "speed_standard": "标准"
+  "speed_standard": "标准",
+  "setting_model_ignored": "config.toml 中保存的模型「{value}」格式无效，Codex 无法发送该名称。请选择有效模型或恢复默认以清除。",
+  "setting_model_ignored_suggest": "config.toml 中保存的模型「{value}」格式无效，Codex 无法发送该名称。请改为「{suggestion}」，或恢复默认。"
 }

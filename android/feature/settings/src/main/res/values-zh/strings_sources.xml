@@ -270,6 +270,10 @@
     <string name="settings_src_model_not_listed">列表里没有</string>
     <string name="settings_src_model_follow_extension">跟随扩展默认</string>
     <string name="settings_src_model_list_failed">模型列表没读到：%1$s</string>
+    <string name="settings_src_model_sheet_note_api">「%1$s」返回的模型列表。选「默认」就用这个供应商的默认模型；列表里没有的，直接输入 ID。</string>
+    <string name="settings_src_model_invalid_id">请填模型 ID，不能包含空格或特殊标点。</string>
+    <string name="settings_src_model_use_suggestion">改用「%1$s」</string>
+    <string name="settings_src_reset_to_default">恢复默认</string>
     <string name="settings_src_model_form_note">留空恢复继承。保存只修改配置，不发起模型请求；会话的临时选择仍可覆盖默认值。</string>
     <string name="settings_src_model_plugin_note">只选择这个扩展提供的模型；不修改扩展自己的供应商或凭据。</string>
     <string name="settings_src_model_plugin_title">扩展模型</string>

@@ -270,6 +270,10 @@
     <string name="settings_src_model_not_listed">一覧にありません</string>
     <string name="settings_src_model_follow_extension">拡張機能のデフォルトに従う</string>
     <string name="settings_src_model_list_failed">モデル一覧を読み込めませんでした：%1$s</string>
+    <string name="settings_src_model_sheet_note_api">「%1$s」から取得したモデル一覧です。「デフォルト」を選ぶとこのプロバイダーのデフォルトモデルを使います。一覧にないものはIDを直接入力できます。</string>
+    <string name="settings_src_model_invalid_id">モデル ID を入力してください（空白や記号は使えません）。</string>
+    <string name="settings_src_model_use_suggestion">「%1$s」を使う</string>
+    <string name="settings_src_reset_to_default">デフォルトに戻す</string>
     <string name="settings_src_model_form_note">空欄にすると継承に戻ります。保存は設定を変更するだけで、モデルへのリクエストは行いません。チャットでの一時的な選択は引き続きデフォルトより優先されます。</string>
     <string name="settings_src_model_plugin_note">この拡張機能が提供するモデルを選ぶだけで、拡張機能自身のプロバイダーや認証情報は変更しません。</string>
     <string name="settings_src_model_plugin_title">拡張機能のモデル</string>

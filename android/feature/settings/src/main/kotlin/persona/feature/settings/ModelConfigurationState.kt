@@ -159,8 +159,14 @@ internal data class ModelPurposeState(
         return null
     }
 
-    /** The launcher provider whose /model list "Model" picks from; "": an extension's, an API's, none. */
-    val listProvider: String get() = provider?.takeIf { it.kind == "launcher" && purpose?.kind != "plugin" && purpose?.supports("model") == true }?.id.orEmpty()
+    val invalidModelDraft: Boolean get() =
+        purpose?.supports("model") == true && draft.model.trim().let { it.isNotEmpty() && ModelPanel.typedModelId(it) == null }
+
+    /** The launcher or Direct API provider whose model list "Model" picks from; "": an extension's, unmanaged, none. */
+    val listProvider: String get() = provider?.takeIf {
+        (it.kind == "launcher" || (it.kind == "api" && it.id.startsWith("launcher."))) &&
+            purpose?.kind != "plugin" && purpose?.supports("model") == true
+    }?.id.orEmpty()
     /** The list for [listProvider] once it is in (the state may still hold another provider's). */
     val modelList: ProviderModels? get() = models.list?.takeIf { models.provider == listProvider && listProvider.isNotEmpty() }
     /** "Model" is a pick from the list (or one coming); otherwise the plain field (an older hub, a failure, no list). */
@@ -176,8 +182,62 @@ internal data class ModelPurposeState(
     }
 }
 
+internal sealed interface ProviderModelLoadResult {
+    data class Ok(val list: ProviderModels?) : ProviderModelLoadResult
+    data class Failed(val error: UiText) : ProviderModelLoadResult
+}
+
+internal suspend fun loadSavedOrLauncherModels(
+    providerId: String,
+    isApiProvider: Boolean,
+    modelsApi: ModelConfiguration?,
+    providersApi: ProviderSetup?,
+    machineId: String?,
+    refresh: Boolean,
+): ProviderModelLoadResult {
+    return if (isApiProvider) {
+        if (providersApi == null) return ProviderModelLoadResult.Ok(null)
+        val result = try {
+            providersApi.discover(ProviderProbe(name = providerId.removePrefix("launcher.")))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: UnsupportedOperationException) {
+            return ProviderModelLoadResult.Ok(null)
+        } catch (error: Exception) {
+            return ProviderModelLoadResult.Failed(failureReasonText(error))
+        }
+        val mapped = result.models.map { preset ->
+            AgentModel(
+                id = preset.id,
+                name = preset.name.orEmpty(),
+                efforts = preset.efforts.orEmpty(),
+                defaultEffort = preset.defaultEffort,
+            )
+        }
+        val error = result.error?.takeIf(String::isNotBlank)
+        if (mapped.isEmpty() && error != null) {
+            ProviderModelLoadResult.Failed(UiText.Plain(error))
+        } else {
+            ProviderModelLoadResult.Ok(ProviderModels(agent = "api", models = mapped))
+        }
+    } else {
+        if (modelsApi == null) return ProviderModelLoadResult.Ok(null)
+        try {
+            ProviderModelLoadResult.Ok(modelsApi.providerModels(providerId, refresh, machineId))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ProviderModelLoadResult.Failed(failureReasonText(error))
+        }
+    }
+}
+
 /** One purpose's edit; a conflict never overwrites another device's change, and the draft survives it. */
-internal class ModelPurposeModel(private val api: ModelConfiguration, private val id: String) {
+internal class ModelPurposeModel(
+    private val api: ModelConfiguration,
+    private val id: String,
+    private val providers: ProviderSetup? = null,
+) {
     private val mutable = MutableStateFlow(ModelPurposeState())
     val state = mutable.asStateFlow()
 
@@ -216,19 +276,21 @@ internal class ModelPurposeModel(private val api: ModelConfiguration, private va
         finally { mutable.update { it.copy(busy = false) } }
     }
 
-    /** The /model list of [ModelPurposeState.listProvider] (again with [refresh]); a provider without one clears it. */
+    /** The model list of [ModelPurposeState.listProvider] (again with [refresh]); a provider without one clears it. */
     suspend fun loadModels(refresh: Boolean = false) {
         val provider = state.value.listProvider
+        val isApi = state.value.provider?.kind == "api"
         val current = state.value.models
         if (provider.isEmpty()) { mutable.update { it.copy(models = ProviderModelsState()) }; return }
         if (!refresh && current.provider == provider && (current.loaded || current.loading)) return
         mutable.update { it.copy(models = ProviderModelsState(provider, list = current.list.takeIf { refresh && current.provider == provider }, loading = true, loaded = refresh && current.loaded)) }
-        try {
-            val list = api.providerModels(provider, refresh, state.value.purpose?.machineId)
-            mutable.update { if (it.models.provider != provider) it else it.copy(models = it.models.copy(list = list, loading = false, loaded = true, error = null)) }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            mutable.update { if (it.models.provider != provider) it else it.copy(models = it.models.copy(loading = false, error = failureReasonText(error))) }
+        when (val outcome = loadSavedOrLauncherModels(provider, isApi, api, providers, state.value.purpose?.machineId, refresh)) {
+            is ProviderModelLoadResult.Ok -> mutable.update {
+                if (it.models.provider != provider) it else it.copy(models = it.models.copy(list = outcome.list, loading = false, loaded = true, error = null))
+            }
+            is ProviderModelLoadResult.Failed -> mutable.update {
+                if (it.models.provider != provider) it else it.copy(models = it.models.copy(loading = false, error = outcome.error))
+            }
         }
     }
 
@@ -236,7 +298,7 @@ internal class ModelPurposeModel(private val api: ModelConfiguration, private va
     suspend fun save(restore: Boolean = false): ResText? {
         val current = state.value
         val purpose = current.purpose ?: return null
-        if (current.busy || current.conflict || current.candidateChanged && (restore || current.candidateProblem != null)) return null
+        if (current.busy || current.conflict || (!restore && current.invalidModelDraft) || current.candidateChanged && (restore || current.candidateProblem != null)) return null
         mutable.update { it.copy(busy = true, error = null) }
         return try {
             when (val result = api.save(purpose, if (restore) ModelConfigurationDraft.Restore else current.draft)) {

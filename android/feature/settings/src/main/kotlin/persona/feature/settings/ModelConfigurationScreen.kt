@@ -19,6 +19,7 @@ import persona.core.contracts.api.ProviderSetup
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.models.ModelPanel
 import persona.core.navigation.LocalDetailKey
 import persona.core.navigation.ModelPurposeRoute
 import kotlinx.coroutines.launch
@@ -60,6 +61,7 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
     }
     val default = LocalManagerRoster.current?.defaultManagerId
     val scopedModels = remember(models, owner, default) { models.namingOwner(owner, default) }
+    val scopedProviders = remember(providers, owner, default) { providers?.namingOwner(owner, default) }
     val model = remember(scopedModels) { ModelCatalogModel(scopedModels) }
     val profilesModel = remember(scopedModels) { ModelProfilesModel(scopedModels) }
     val state by model.state.collectAsState()
@@ -161,6 +163,8 @@ private fun ModelConfigurationDetails(models: ModelConfiguration?, onBack: () ->
                         profilesModel.clearErrors()
                     }
                 },
+                models = scopedModels,
+                providersApi = scopedProviders,
             )
         } else if (confirmingApply) {
             ModelProfileApplyConfirmPage(
@@ -396,7 +400,9 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
         return
     }
     val default = LocalManagerRoster.current?.defaultManagerId
-    val model = remember(models, purposeId, owner, default) { ModelPurposeModel(models.namingOwner(owner, default), purposeId) }
+    val model = remember(models, purposeId, owner, default, providers) {
+        ModelPurposeModel(models.namingOwner(owner, default), purposeId, providers)
+    }
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
@@ -422,7 +428,7 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
     JListPage(title = purpose?.displayName ?: stringResource(R.string.settings_src_model_title), onBack = onBack, largeTitle = false, bottomBar = if (purpose == null) null else ({
         Row(Modifier.fillMaxWidth().padding(horizontal = pagePadding, vertical = Tokens.Space.s)) {
             JButton(stringResource(R.string.settings_src_save), { save(false) }, Modifier.fillMaxWidth(), loading = state.busy,
-                enabled = !state.busy && !state.conflict && !(state.candidateChanged && state.candidateProblem != null))
+                enabled = !state.busy && !state.conflict && !state.invalidModelDraft && !(state.candidateChanged && state.candidateProblem != null))
         }
     })) {
         item("manager") { ModelConfigurationOwner(owner) }
@@ -452,10 +458,12 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
     val modelList = state.modelList
     if (pickingModel && modelList != null && modelList.locked == null) {
         val provider = state.provider?.displayName.orEmpty()
+        val isApi = state.provider?.kind == "api"
         val machine = modelList.machine.ifBlank { null }
         val inherit = state.draft.provider.isEmpty()
         JModelSheet(
             note = when {
+                isApi -> stringResource(R.string.settings_src_model_sheet_note_api, provider)
                 machine == null && inherit -> stringResource(R.string.settings_src_model_sheet_note_inherit, provider)
                 machine == null -> stringResource(R.string.settings_src_model_sheet_note_default, provider)
                 inherit -> stringResource(R.string.settings_src_model_sheet_note_inherit_from, provider, machine)
@@ -465,6 +473,8 @@ private fun ModelPurposeDetails(models: ModelConfiguration?, purposeId: String, 
             loading = state.models.loading, error = state.models.error?.text(),
             onPick = { model.edit(state.draft.copy(model = it)) }, onRefresh = { scope.launch { model.loadModels(refresh = true) } },
             onDismiss = { pickingModel = false }, custom = true,
+            acceptsCustomId = { ModelPanel.typedModelId(it) != null },
+            suggestCustomId = { ModelPanel.suggestModelId(it, modelList.models) },
         )
     }
     if (choosingProvider && purpose != null) JActionSheet(providerOptions(res, purpose, state.detail?.providers.orEmpty(), state.draft.provider).map { option ->
@@ -564,6 +574,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
                 placeholder = (if (purpose.kind == "plugin") stringResource(R.string.settings_src_model_follow_extension) else null) ?: state.provider?.model ?: purpose.effective.model
                     ?: stringResource(R.string.settings_src_model_follow_default),
                 singleLine = true, enabled = editable)
+            if (state.invalidModelDraft) {
+                ModelIdValidationNotice(
+                    suggestion = ModelPanel.suggestModelId(draft.model, state.modelList?.models.orEmpty()),
+                    modifier = Modifier.padding(top = Tokens.Space.xs),
+                    enabled = editable,
+                    onUseSuggestion = { onEdit(draft.copy(model = it)) },
+                )
+            }
             state.models.error?.takeIf { state.models.provider == state.listProvider && state.listProvider.isNotEmpty() }?.let { error ->
                 Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
                     JInlineStatus(stringResource(R.string.settings_src_model_list_failed, error.text()), Modifier.weight(1f), tone = InlineTone.Failed)

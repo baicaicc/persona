@@ -101829,6 +101829,29 @@
       },
       "extractionState": "manual"
     },
+    "Leave empty to use this provider's default model.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave empty to use this provider's default model."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空欄：このプロバイダーのデフォルトモデルを使います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空：使用该供应商的默认模型。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Leave empty to use this provider's default model. The list matches what you see when you type /model in the terminal%@.": {
       "localizations": {
         "en": {

@@ -26,10 +26,12 @@ import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
 import { Group, Pill, Row } from "./SettingsParts";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { ConfigurationManager } from "./ConfigurationManager";
+import { ModelIdValidation } from "./ApiModelSelect";
 import { DirectAPIEditor, DirectEffortSelect, directEffortState } from "./DirectAPIEditor";
 import { ModelPicker, useLauncherModels } from "./ModelBindingPickers";
 import { ModelProfiles } from "./ModelProfiles";
 import { candidateDraft, candidateProblem, candidateProviders, candidateUpdate, type CandidateDraft } from "../../lib/model-candidates";
+import { typedModelProblem } from "../../lib/model-id-input";
 import { ExtensionCandidates } from "./ExtensionCandidates";
 
 const UNVERIFIED_STATUS = "未验证"; // i18n-ignore: stable wire sentinel, not user-facing text.
@@ -348,7 +350,8 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
   const configDirs = p ? configDirChoices(p, chosenAgent) : [];
   const previewForm = p ? executionForm({ ...p, effective: { ...p.effective, provider: runsOn, runtime: draft.runtime || p.effective?.runtime } }, data?.providers, machines) : undefined;
   const listMachine = machines.find((m) => m.id === launcherList.machine)?.name ?? launcherList.machine;
-  const canSave = !!(writable || candidateChange) && !unavailableInboxProvider && !conflict && !(candidateChange && candidateError);
+  const modelProblem = p && supportsField(p, "model") ? typedModelProblem(draft.model) : "";
+  const canSave = !!(writable || candidateChange) && !unavailableInboxProvider && !conflict && !(candidateChange && candidateError) && !modelProblem;
   // The binding reset saves immediately. Keep a pending candidate draft until Save or Cancel.
   const canReset = writable && !conflict && !candidateChange;
   const save = async (restore = false) => {
@@ -448,9 +451,12 @@ function PurposeEditor({ manager, id, sourceName, catalog, onClose, onSaved }: {
             onReload={reloadList}
             custom
             failedNote={t("settings-modelconfiguration.list_failed")}
-          /></Suspense></div> : <input aria-label={t("settings-modelconfiguration.specific_model")} className={`${inputClass} font-mono`} value={draft.model} disabled={busy}
-            placeholder={(following && inherited.model) || chosen?.model || p.effective?.model || t("settings-modelconfiguration.follow_default")}
-            spellCheck={false} autoComplete="off" onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))} />}
+          /></Suspense></div> : <>
+            <input aria-label={t("settings-modelconfiguration.specific_model")} className={`${inputClass} font-mono`} value={draft.model} disabled={busy}
+              placeholder={(following && inherited.model) || chosen?.model || p.effective?.model || t("settings-modelconfiguration.follow_default")}
+              spellCheck={false} autoComplete="off" onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))} />
+            <ModelIdValidation value={draft.model} disabled={busy} onFix={(model) => setDraft((d) => ({ ...d, model }))} />
+          </>}
           <span className="mt-1 block text-[11px] text-ink-3">
             {!picker ? t("settings-modelconfiguration.field_hint")
               : listMachine ? (draft.provider ? t("settings-modelconfiguration.picker_hint_provider_machine", { machine: listMachine }) : t("settings-modelconfiguration.picker_hint_inherit_machine", { machine: listMachine }))

@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 
 struct ModelProfileSheetRoute: Hashable, Identifiable {
@@ -739,6 +740,13 @@ struct ModelProfileApplyConfirmView: View {
     }
 }
 
+private struct ProfileModelRequest: Equatable {
+    var key: String
+    var providerID: String
+    var machineID: String?
+    var isAPI: Bool
+}
+
 /// Interactive profile editor (name, description, purpose bindings, Agent presets/tiers) with
 /// Update from current configuration and pinned Save bar holding adjacent validation & save errors.
 struct ModelProfileEditorView: View {
@@ -756,13 +764,26 @@ struct ModelProfileEditorView: View {
     @State private var initialDraft = ModelProfileDraft()
     @State private var syncedToken = ""
     @State private var tierCounter = 0
+    @State private var modelLists: [String: LauncherModels] = [:]
+    @State private var loadingModelKeys: Set<String> = []
+    @State private var modelListErrors: [String: String] = [:]
 
     private var currentToken: String { "\(profile.id):\(revision):\(syncKey)" }
+
+    private var hasInvalidPurposeModel: Bool {
+        draft.purposeOrder.contains { id in
+            guard let entry = draft.purposes[id], entry.included else { return false }
+            let cleaned = ModelID.cleaned(entry.model)
+            guard !cleaned.isEmpty else { return false }
+            let initial = ModelID.cleaned(initialDraft.purposes[id]?.model ?? "")
+            return cleaned != initial && !ModelID.isValid(cleaned)
+        }
+    }
 
     var body: some View {
         let problems = ModelProfilesLogic.draftProblems(draft)
         let dirty = ModelProfilesLogic.isDraftDirty(draft, original: initialDraft)
-        let canSave = !profiles.busy && !profiles.conflict && problems.isEmpty && dirty
+        let canSave = !profiles.busy && !profiles.conflict && problems.isEmpty && !hasInvalidPurposeModel && dirty
         let hubSupportsPermissionMode = ModelProfileRules.hubSupportsPermissionMode(purposes: purposes)
         let launcherProviders = providers.filter { $0.kind == "launcher" && $0.id.hasPrefix("launcher.") && $0.hidden != true }
 
@@ -850,6 +871,7 @@ struct ModelProfileEditorView: View {
             saveBar(problems: problems, canSave: canSave)
         }
         .task(id: currentToken) { syncDraftIfNeeded() }
+        .task(id: neededModelRequests.map(\.key)) { await loadMissingModelLists() }
         .accessibilityIdentifier("model-profile-editor")
     }
 
@@ -917,16 +939,20 @@ struct ModelProfileEditorView: View {
             }
             .lineLimit(1)
 
-            TextField(
-                String(localized: "Model (leave empty for default)"),
-                text: Binding(
+            let request = purposeModelRequest(purposeID, entry: entry)
+            let inheritedModel = entry.provider.isEmpty
+                ? (catalogPurpose?.effective.model ?? "")
+                : (providers.first(where: { $0.id == entry.provider })?.model ?? "")
+            profileModelField(
+                request: request,
+                model: Binding(
                     get: { draft.purposes[purposeID]?.model ?? "" },
                     set: { next in updatePurpose(purposeID) { $0.model = next } }
-                )
+                ),
+                inheritedModel: inheritedModel,
+                defaultLabel: String(localized: "Follow default [Model Profiles]"),
+                accessibilityPrefix: "purpose-model-\(purposeID)"
             )
-            .font(Theme.Font.body.monospaced())
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
 
             Picker("Thinking Effort", selection: Binding(
                 get: { draft.purposes[purposeID]?.effort ?? "" },
@@ -988,10 +1014,15 @@ struct ModelProfileEditorView: View {
             }
             .lineLimit(1)
 
-            TextField(String(localized: "Model (leave empty for default)"), text: tier.model)
-                .font(Theme.Font.body.monospaced())
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            let tierRequest = tierModelRequest(current.launcher)
+            let tierDefaultModel = providers.first(where: { $0.id == "launcher.\(current.launcher)" })?.model ?? ""
+            profileModelField(
+                request: tierRequest,
+                model: tier.model,
+                inheritedModel: tierDefaultModel,
+                defaultLabel: String(localized: "Follow default [Model Profiles]"),
+                accessibilityPrefix: "tier-model-\(current.id)"
+            )
 
             Picker("Thinking Effort", selection: tier.effort) {
                 Text("Follow default [Model Profiles]").tag("")
@@ -1108,5 +1139,157 @@ struct ModelProfileEditorView: View {
         var entry = draft.purposes[id] ?? ModelProfilePurposeDraft()
         mutate(&entry)
         draft.purposes[id] = entry
+    }
+
+    private func purposeModelRequest(_ purposeID: String, entry: ModelProfilePurposeDraft) -> ProfileModelRequest? {
+        let catalogPurpose = purposes.first { $0.id == purposeID }
+        if catalogPurpose?.kind == "plugin" { return nil }
+        let providerID = entry.provider.isEmpty ? (catalogPurpose?.effective.provider ?? "") : entry.provider
+        guard let provider = providers.first(where: { $0.id == providerID }) else { return nil }
+        guard provider.kind == "launcher" || (provider.kind == "api" && provider.id.hasPrefix("launcher.")) else { return nil }
+        let machine = catalogPurpose?.machineID
+        return ProfileModelRequest(
+            key: "\(provider.id)|\(machine ?? "")",
+            providerID: provider.id,
+            machineID: machine,
+            isAPI: provider.kind == "api"
+        )
+    }
+
+    private func tierModelRequest(_ launcher: String) -> ProfileModelRequest? {
+        let trimmed = launcher.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let providerID = "launcher.\(trimmed)"
+        let provider = providers.first { $0.id == providerID }
+        return ProfileModelRequest(
+            key: "\(providerID)|",
+            providerID: providerID,
+            machineID: nil,
+            isAPI: provider?.kind == "api"
+        )
+    }
+
+    private var neededModelRequests: [ProfileModelRequest] {
+        var out: [ProfileModelRequest] = []
+        var seen: Set<String> = []
+        for id in draft.purposeOrder {
+            guard let entry = draft.purposes[id], entry.included,
+                  let req = purposeModelRequest(id, entry: entry), seen.insert(req.key).inserted else { continue }
+            out.append(req)
+        }
+        for tier in draft.tiers {
+            guard let req = tierModelRequest(tier.launcher), seen.insert(req.key).inserted else { continue }
+            out.append(req)
+        }
+        return out
+    }
+
+    private func loadMissingModelLists() async {
+        for req in neededModelRequests where modelLists[req.key] == nil && modelListErrors[req.key] == nil && !loadingModelKeys.contains(req.key) {
+            await loadModelList(req, refresh: false)
+        }
+    }
+
+    private func loadModelList(_ req: ProfileModelRequest, refresh: Bool) async {
+        guard !loadingModelKeys.contains(req.key) else { return }
+        guard let api = profiles.requestAPI else { return }
+        loadingModelKeys.insert(req.key)
+        modelListErrors[req.key] = nil
+        defer { loadingModelKeys.remove(req.key) }
+        do {
+            let list: LauncherModels?
+            if req.isAPI {
+                list = try await api.discoverSavedProviderModels(name: String(req.providerID.dropFirst("launcher.".count)))
+            } else {
+                list = try await api.providerModels(req.providerID, refresh: refresh, machine: req.machineID)
+            }
+            if !Task.isCancelled, let list {
+                modelLists[req.key] = list
+            }
+        } catch {
+            if !Task.isCancelled {
+                modelListErrors[req.key] = error.shown
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func profileModelField(
+        request: ProfileModelRequest?,
+        model: Binding<String>,
+        inheritedModel: String,
+        defaultLabel: String,
+        accessibilityPrefix: String
+    ) -> some View {
+        let list = request.flatMap { modelLists[$0.key] }
+        let loading = request.map { loadingModelKeys.contains($0.key) } ?? false
+        let error = request.flatMap { modelListErrors[$0.key] }
+
+        if let list, let locked = list.locked {
+            LabeledContent("Model [Model Configuration View 7986d5]") {
+                VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
+                    HStack(spacing: Theme.Space.xs) {
+                        Text(model.wrappedValue.isEmpty ? defaultLabel : model.wrappedValue).lineLimit(1)
+                        ThemedIcon(Theme.Icon.locked).foregroundStyle(.secondary)
+                    }
+                    Text(locked).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .accessibilityIdentifier("\(accessibilityPrefix)-locked")
+        } else if let req = request, let list, !list.models.isEmpty {
+            let choice = LauncherModelChoice(
+                list: list,
+                picked: model.wrappedValue,
+                configured: inheritedModel,
+                configuredLabel: defaultLabel
+            )
+            let footer: String = list.agent == "api"
+                ? String(localized: "Leave empty to use this provider's default model.")
+                : String(localized: "Leave empty to use this provider's default model. The list matches what you see when you type /model in the terminal\(list.machine.map { String(localized: " (from \($0))") } ?? "").")
+            NavigationLink {
+                LauncherModelPicker(
+                    choice: choice,
+                    picked: model,
+                    refresh: { await loadModelList(req, refresh: true) },
+                    allowsCustom: true,
+                    defaultFooter: footer
+                )
+            } label: {
+                LabeledContent("Model [Model Configuration View 7986d5]") {
+                    VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
+                        Text(choice.selected?.displayName ?? choice.unlisted.map { SessionModes.gptModelName($0) ?? $0 } ?? defaultLabel).lineLimit(1)
+                        if let detail = choice.unlisted != nil ? String(localized: "Not in list") : choice.detail {
+                            Text(detail).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("\(accessibilityPrefix)-picker")
+        } else if loading {
+            HStack {
+                Text("Model [Model Configuration View 7986d5]")
+                Spacer()
+                Text("Loading model list…").foregroundStyle(.secondary).lineLimit(1)
+                ProgressView().controlSize(.small)
+            }
+        } else {
+            TextField(String(localized: "Model (leave empty for default)"), text: model)
+                .font(Theme.Font.body.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier(accessibilityPrefix)
+            ModelIDValidationHint(text: model.wrappedValue, accessibilityPrefix: accessibilityPrefix) { slug in
+                model.wrappedValue = slug
+            }
+            if let req = request, let error {
+                HStack {
+                    Text("Couldn't load the model list: \(error)").font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer(minLength: Theme.Space.s)
+                    Button("Retry [Components b8784c]") { Task { await loadModelList(req, refresh: true) } }
+                        .buttonStyle(.borderless)
+                        .lineLimit(1)
+                }
+            }
+        }
     }
 }

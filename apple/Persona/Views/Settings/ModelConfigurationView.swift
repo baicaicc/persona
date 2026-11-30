@@ -1,5 +1,37 @@
 import BeautifulUI
+import PersonaWire
 import SwiftUI
+
+/// Inline invalid model ID notice + one-tap slug suggestion button (shared across settings forms).
+struct ModelIDValidationHint: View {
+    var text: String
+    var candidates: [(id: String, name: String)] = []
+    var accessibilityPrefix: String
+    var onFix: (String) -> Void
+
+    var body: some View {
+        let cleaned = ModelID.cleaned(text)
+        if !cleaned.isEmpty, let problem = ModelID.problem(cleaned)?.text {
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Label(problem, systemImage: Theme.Icon.error)
+                    .font(Theme.Font.label)
+                    .foregroundStyle(Theme.danger)
+                    .accessibilityIdentifier("\(accessibilityPrefix).problem")
+                if let suggestion = ModelID.suggestedSlug(for: text, candidates: candidates) {
+                    Button {
+                        Haptics.tap()
+                        onFix(suggestion)
+                    } label: {
+                        Text("Use “\(suggestion)”").lineLimit(1)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(Theme.Font.label)
+                    .accessibilityIdentifier("\(accessibilityPrefix).suggestion")
+                }
+            }
+        }
+    }
+}
 
 struct ModelPurposeRoute: Hashable, Identifiable { var id: String }
 
@@ -232,6 +264,9 @@ struct ModelPurposeEditorView: View {
                                 .font(Theme.Font.body.monospaced())
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .accessibilityIdentifier("model-config-model")
+                            ModelIDValidationHint(text: page.draft.model ?? "", accessibilityPrefix: "model-config-model") {
+                                page.draft.model = $0
+                            }
                             if let listError, listFor == listProvider {
                                 HStack {
                                     Text("Couldn't load the model list: \(listError)").font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2)
@@ -345,6 +380,12 @@ struct ModelPurposeEditorView: View {
             : String(localized: "Every use in this category uses this setting. Leave fields empty to keep the current default. Changing the provider clears the previous model and reasoning effort. Custom model IDs must be supported by the provider.")
     }
 
+    private var hasInvalidModelDraft: Bool {
+        guard let purpose = page.purpose, purpose.supports("model") else { return false }
+        let cleaned = ModelID.cleaned(page.draft.model ?? "")
+        return !cleaned.isEmpty && !ModelID.isValid(cleaned)
+    }
+
     private var saveButton: some View {
         Button {
             Task {
@@ -357,16 +398,19 @@ struct ModelPurposeEditorView: View {
         } label: {
             if page.saving { ProgressView() } else { Text("Save").lineLimit(1) }
         }
-        .disabled(page.purpose == nil || !page.dirty || page.saving || page.loading || page.conflict || !page.validCandidateChange)
+        .disabled(page.purpose == nil || !page.dirty || page.saving || page.loading || page.conflict || !page.validCandidateChange || hasInvalidModelDraft)
         .accessibilityIdentifier("model-config-save")
     }
 
-    /// The launcher provider whose /model list Model picks from; "": a plugin's, an API's, none.
-    private var listProvider: String {
-        guard let purpose = page.purpose, purpose.kind != "plugin", purpose.supports("model") else { return "" }
+    /// The provider whose model list Model picks from (launcher or saved Direct API provider); nil: none.
+    private var modelListProvider: ModelProvider? {
+        guard let purpose = page.purpose, purpose.kind != "plugin", purpose.supports("model") else { return nil }
         let id = page.draft.provider ?? purpose.effective.provider
-        return page.providers.first(where: { $0.id == id && $0.kind == "launcher" })?.id ?? ""
+        return page.providers.first { $0.id == id && ($0.kind == "launcher" || ($0.kind == "api" && $0.id.hasPrefix("launcher."))) }
     }
+
+    /// The provider ID whose model list Model picks from; "": a plugin's or unmanaged connection.
+    private var listProvider: String { modelListProvider?.id ?? "" }
 
     /// The list as a choice: Default is leaving it empty, which inherits while the provider does too.
     private var launcherChoice: LauncherModelChoice? {
@@ -395,6 +439,9 @@ struct ModelPurposeEditorView: View {
 
     /// Footer under the model list: what leaving it empty does, and which computer the list came from.
     private var defaultModelFooter: String {
+        if modelListProvider?.kind == "api" {
+            return String(localized: "Leave empty to use this provider's default model.")
+        }
         let source = launcherList?.machine.map { String(localized: " (from \($0))") } ?? ""
         return page.draft.provider == nil
             ? String(localized: "Leave empty to inherit the setting from the level above. The list matches what you see when you type /model in the terminal\(source).")
@@ -428,7 +475,12 @@ struct ModelPurposeEditorView: View {
         listLoading = true
         defer { if listFor == provider { listLoading = false } }
         do {
-            let list = try await api.providerModels(provider, refresh: refresh, machine: page.purpose?.machineID)
+            let list: LauncherModels?
+            if modelListProvider?.kind == "api" {
+                list = try await api.discoverSavedProviderModels(name: String(provider.dropFirst("launcher.".count)))
+            } else {
+                list = try await api.providerModels(provider, refresh: refresh, machine: page.purpose?.machineID)
+            }
             guard listFor == provider else { return }
             launcherList = list
         } catch {

@@ -8,13 +8,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.launch
 import persona.core.contracts.api.*
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
+import persona.core.domain.models.ModelPanel
 
 /**
  * Model profiles section rendered inside Settings › Model configuration (aligned with Web's `ModelProfiles`).
@@ -572,12 +575,90 @@ internal fun ModelProfileApplyConfirmPage(
 
 private sealed interface ProfilePicker {
     data class PurposeProvider(val purposeId: String) : ProfilePicker
+    data class PurposeModel(val purposeId: String) : ProfilePicker
     data class PurposeEffort(val purposeId: String) : ProfilePicker
     data class PurposePermissionMode(val purposeId: String) : ProfilePicker
     data class TierLauncher(val tierKey: String) : ProfilePicker
+    data class TierModel(val tierKey: String) : ProfilePicker
     data class TierEffort(val tierKey: String) : ProfilePicker
     data class TierSpeed(val tierKey: String) : ProfilePicker
     data class TierPermissionMode(val tierKey: String) : ProfilePicker
+}
+
+private data class ProfileModelRequest(
+    val key: String,
+    val providerId: String,
+    val machineId: String?,
+    val isApi: Boolean,
+)
+
+private class ProfileModelListsState {
+    val lists = mutableStateMapOf<String, ProviderModels>()
+    val loading = mutableStateMapOf<String, Boolean>()
+    val errors = mutableStateMapOf<String, UiText>()
+
+    suspend fun load(
+        req: ProfileModelRequest,
+        models: ModelConfiguration?,
+        providersApi: ProviderSetup?,
+        refresh: Boolean = false,
+    ) {
+        if (!refresh && (lists.containsKey(req.key) || loading[req.key] == true)) return
+        loading[req.key] = true
+        errors.remove(req.key)
+        try {
+            when (val outcome = loadSavedOrLauncherModels(req.providerId, req.isApi, models, providersApi, req.machineId, refresh)) {
+                is ProviderModelLoadResult.Ok -> if (outcome.list != null) lists[req.key] = outcome.list
+                is ProviderModelLoadResult.Failed -> errors[req.key] = outcome.error
+            }
+        } finally {
+            loading.remove(req.key)
+        }
+    }
+}
+
+private fun profilePurposeModelRequest(
+    purposeId: String,
+    entry: ModelProfilePurposeDraft,
+    catalogPurposes: List<ModelPurpose>,
+    providers: List<ModelProvider>,
+    models: ModelConfiguration?,
+    providersApi: ProviderSetup?,
+): ProfileModelRequest? {
+    val catalogPurpose = catalogPurposes.firstOrNull { it.id == purposeId }
+    if (catalogPurpose?.kind == "plugin" || (catalogPurpose != null && !catalogPurpose.supports("model"))) return null
+    val providerId = entry.provider.trim().ifEmpty { catalogPurpose?.effective?.provider.orEmpty() }
+    if (providerId.isEmpty()) return null
+    val p = providers.firstOrNull { it.id == providerId } ?: return null
+    if (p.kind == "launcher" && models != null) {
+        val machineId = catalogPurpose?.machineId
+        return ProfileModelRequest("launcher|$providerId|${machineId.orEmpty()}", providerId, machineId, isApi = false)
+    }
+    if (p.kind == "api" && p.id.startsWith("launcher.") && providersApi != null) {
+        return ProfileModelRequest("api|$providerId", providerId, machineId = null, isApi = true)
+    }
+    return null
+}
+
+private fun profileTierModelRequest(
+    launcher: String,
+    catalogPurposes: List<ModelPurpose>,
+    providers: List<ModelProvider>,
+    models: ModelConfiguration?,
+    providersApi: ProviderSetup?,
+): ProfileModelRequest? {
+    val trimmed = launcher.trim()
+    if (trimmed.isEmpty()) return null
+    val providerId = "launcher.$trimmed"
+    val p = providers.firstOrNull { it.id == providerId }
+    if (p?.kind == "api" && providersApi != null) {
+        return ProfileModelRequest("api|$providerId", providerId, machineId = null, isApi = true)
+    }
+    if ((p?.kind == "launcher" || p == null) && models != null) {
+        val machineId = catalogPurposes.firstOrNull { it.id == "agent.new" }?.machineId
+        return ProfileModelRequest("launcher|$providerId|${machineId.orEmpty()}", providerId, machineId, isApi = false)
+    }
+    return null
 }
 
 /** Interactive editor page for a ModelProfile (name, description, purpose bindings, and Agent presets/tiers). */
@@ -594,8 +675,11 @@ internal fun ModelProfileEditorPage(
     onCapture: () -> Unit,
     onReload: () -> Unit,
     onBack: () -> Unit,
+    models: ModelConfiguration? = null,
+    providersApi: ProviderSetup? = null,
 ) {
     val res = LocalResources.current
+    val scope = rememberCoroutineScope()
     val busy = busyAction != null
     val providers = catalog?.providers.orEmpty()
     val catalogPurposes = catalog?.purposes.orEmpty()
@@ -604,10 +688,34 @@ internal fun ModelProfileEditorPage(
     var draft by remember(profile.id, revision, syncKey) { mutableStateOf(initialDraft) }
     var tierCounter by remember(profile.id, revision, syncKey) { mutableIntStateOf(0) }
     var picker by remember { mutableStateOf<ProfilePicker?>(null) }
+    val modelState = remember { ProfileModelListsState() }
+
+    val neededRequests = remember(draft.purposes, draft.tiers, providers, catalogPurposes, models, providersApi) {
+        buildList {
+            draft.purposes.forEach { (id, entry) ->
+                if (entry.included) profilePurposeModelRequest(id, entry, catalogPurposes, providers, models, providersApi)?.let(::add)
+            }
+            draft.tiers.forEach { tier ->
+                profileTierModelRequest(tier.launcher, catalogPurposes, providers, models, providersApi)?.let(::add)
+            }
+        }.distinctBy { it.key }
+    }
+    LaunchedEffect(neededRequests) {
+        neededRequests.forEach { req -> launch { modelState.load(req, models, providersApi) } }
+    }
 
     val problems = remember(draft) { profileDraftProblems(draft) }
+    val hasInvalidPurposeModel = remember(draft, initialDraft) {
+        draft.purposes.any { (id, entry) ->
+            if (!entry.included) return@any false
+            val cleaned = entry.model.trim()
+            cleaned.isNotEmpty() &&
+                cleaned != initialDraft.purposes[id]?.model?.trim().orEmpty() &&
+                ModelPanel.typedModelId(cleaned) == null
+        }
+    }
     val dirty = remember(draft, initialDraft) { isProfileDraftDirty(draft, initialDraft) }
-    val canSave = !busy && !conflict && problems.isEmpty() && dirty
+    val canSave = !busy && !conflict && problems.isEmpty() && !hasInvalidPurposeModel && dirty
     val launcherProviders = remember(providers) {
         providers.filter { it.kind == "launcher" && it.id.startsWith("launcher.") && !it.hidden }
     }
@@ -782,14 +890,26 @@ internal fun ModelProfileEditorPage(
                             )
                         }
                     }
-                    JTextField(
+                    val modelReq = profilePurposeModelRequest(id, entry, catalogPurposes, providers, models, providersApi)
+                    val providerId = entry.provider.trim().ifEmpty { catalogPurpose?.effective?.provider.orEmpty() }
+                    val providerObj = providers.firstOrNull { it.id == providerId }
+                    val inheritedModel = if (entry.provider.isEmpty()) catalogPurpose?.effective?.model.orEmpty()
+                    else providerObj?.model.orEmpty()
+                    ProfileModelField(
                         value = entry.model,
-                        onValueChange = { value -> updatePurpose(id) { it.copy(model = value) } },
-                        modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xs),
-                        label = stringResource(R.string.settings_src_model_model),
-                        placeholder = stringResource(R.string.settings_model_profiles_purpose_follow_default),
-                        singleLine = true,
+                        inheritedModel = inheritedModel,
+                        defaultLabel = stringResource(R.string.settings_model_profiles_purpose_follow_default),
+                        providerName = providerObj?.displayName ?: providerId,
+                        list = modelReq?.let { modelState.lists[it.key] },
+                        loading = modelReq?.let { modelState.loading[it.key] == true } == true,
+                        error = modelReq?.let { modelState.errors[it.key] },
                         enabled = !busy,
+                        testTagPrefix = "purpose-model-$id",
+                        onPickSheet = { picker = ProfilePicker.PurposeModel(id) },
+                        onChange = { value -> updatePurpose(id) { it.copy(model = value) } },
+                        onRetry = if (modelReq != null) {
+                            { val _ = scope.launch { modelState.load(modelReq, models, providersApi, refresh = true) } }
+                        } else null,
                     )
                 }
             }
@@ -871,14 +991,23 @@ internal fun ModelProfileEditorPage(
                             )
                         }
                     }
-                    JTextField(
+                    val tierReq = profileTierModelRequest(tier.launcher, catalogPurposes, providers, models, providersApi)
+                    val tierProvider = providers.firstOrNull { it.id == "launcher.${tier.launcher.trim()}" }
+                    ProfileModelField(
                         value = tier.model,
-                        onValueChange = { value -> updateTier(tier.key) { it.copy(model = value) } },
-                        modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xs),
-                        label = stringResource(R.string.settings_src_model_model),
-                        placeholder = stringResource(R.string.settings_src_model_provider_default),
-                        singleLine = true,
+                        inheritedModel = tierProvider?.model.orEmpty(),
+                        defaultLabel = stringResource(R.string.settings_src_model_provider_default),
+                        providerName = tierProvider?.displayName ?: tier.launcher,
+                        list = tierReq?.let { modelState.lists[it.key] },
+                        loading = tierReq?.let { modelState.loading[it.key] == true } == true,
+                        error = tierReq?.let { modelState.errors[it.key] },
                         enabled = !busy,
+                        testTagPrefix = "tier-model-${tier.key}",
+                        onPickSheet = { picker = ProfilePicker.TierModel(tier.key) },
+                        onChange = { value -> updateTier(tier.key) { it.copy(model = value) } },
+                        onRetry = if (tierReq != null) {
+                            { val _ = scope.launch { modelState.load(tierReq, models, providersApi, refresh = true) } }
+                        } else null,
                     )
                     JTextField(
                         value = tier.description,
@@ -918,10 +1047,41 @@ internal fun ModelProfileEditorPage(
         }
     }
 
-    // Picker action sheets
-    when (val activePicker = picker) {
+    ModelProfilePickerSheets(
+        picker = picker,
+        draft = draft,
+        catalogPurposes = catalogPurposes,
+        providers = providers,
+        launcherProviders = launcherProviders,
+        models = models,
+        providersApi = providersApi,
+        modelState = modelState,
+        onUpdatePurpose = ::updatePurpose,
+        onUpdateTier = ::updateTier,
+        onRefreshModels = { req -> val _ = scope.launch { modelState.load(req, models, providersApi, refresh = true) } },
+        onDismiss = { picker = null },
+    )
+}
+
+@Composable
+private fun ModelProfilePickerSheets(
+    picker: ProfilePicker?,
+    draft: ModelProfileDraft,
+    catalogPurposes: List<ModelPurpose>,
+    providers: List<ModelProvider>,
+    launcherProviders: List<ModelProvider>,
+    models: ModelConfiguration?,
+    providersApi: ProviderSetup?,
+    modelState: ProfileModelListsState,
+    onUpdatePurpose: (String, (ModelProfilePurposeDraft) -> ModelProfilePurposeDraft) -> Unit,
+    onUpdateTier: (String, (ModelProfileTierDraft) -> ModelProfileTierDraft) -> Unit,
+    onRefreshModels: (ProfileModelRequest) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val res = LocalResources.current
+    when (picker) {
         is ProfilePicker.PurposeProvider -> {
-            val purposeId = activePicker.purposeId
+            val purposeId = picker.purposeId
             val current = draft.purposes[purposeId] ?: ModelProfilePurposeDraft()
             val catalogPurpose = catalogPurposes.firstOrNull { it.id == purposeId }
             val candidates = catalogPurpose?.providersFrom(providers) ?: providers.filterNot { it.hidden }
@@ -929,59 +1089,59 @@ internal fun ModelProfileEditorPage(
                 JAction(
                     stringResource(R.string.settings_model_profiles_purpose_follow_default),
                     checked = current.provider.isEmpty(),
-                    onClick = { updatePurpose(purposeId) { it.copy(provider = "", model = "", effort = "", permissionMode = "") } },
+                    onClick = { onUpdatePurpose(purposeId) { it.copy(provider = "", model = "", effort = "", permissionMode = "") } },
                 )
             ) + candidates.map { p ->
                 JAction(
                     p.displayName,
                     checked = current.provider == p.id,
                     onClick = {
-                        updatePurpose(purposeId) {
+                        onUpdatePurpose(purposeId) {
                             if (it.provider == p.id) it else it.copy(provider = p.id, model = "", effort = "", permissionMode = "")
                         }
                     },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_src_model_provider))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_src_model_provider))
         }
         is ProfilePicker.PurposeEffort -> {
-            val purposeId = activePicker.purposeId
+            val purposeId = picker.purposeId
             val current = draft.purposes[purposeId] ?: ModelProfilePurposeDraft()
             val actions = listOf(
                 JAction(
                     stringResource(R.string.settings_model_profiles_purpose_follow_default),
                     checked = current.effort.isEmpty(),
-                    onClick = { updatePurpose(purposeId) { it.copy(effort = "") } },
+                    onClick = { onUpdatePurpose(purposeId) { it.copy(effort = "") } },
                 )
             ) + ModelProfileRules.EFFORT_LEVELS.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
                     checked = current.effort == level,
-                    onClick = { updatePurpose(purposeId) { it.copy(effort = level) } },
+                    onClick = { onUpdatePurpose(purposeId) { it.copy(effort = level) } },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_src_model_effort))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_src_model_effort))
         }
         is ProfilePicker.PurposePermissionMode -> {
-            val purposeId = activePicker.purposeId
+            val purposeId = picker.purposeId
             val current = draft.purposes[purposeId] ?: ModelProfilePurposeDraft()
             val actions = listOf(
                 JAction(
                     stringResource(R.string.settings_model_profiles_purpose_follow_default),
                     checked = current.permissionMode.isEmpty(),
-                    onClick = { updatePurpose(purposeId) { it.copy(permissionMode = "") } },
+                    onClick = { onUpdatePurpose(purposeId) { it.copy(permissionMode = "") } },
                 )
             ) + ModelProfileRules.PERMISSION_MODES.map { mode ->
                 JAction(
                     permissionModeDisplayLabel(res, mode),
                     checked = current.permissionMode == mode,
-                    onClick = { updatePurpose(purposeId) { it.copy(permissionMode = mode) } },
+                    onClick = { onUpdatePurpose(purposeId) { it.copy(permissionMode = mode) } },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_model_profiles_permission_mode))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_model_profiles_permission_mode))
         }
         is ProfilePicker.TierLauncher -> {
-            val tierKey = activePicker.tierKey
+            val tierKey = picker.tierKey
             val current = draft.tiers.firstOrNull { it.key == tierKey }
             val launcherNames = buildList {
                 launcherProviders.forEach { add(it.id.removePrefix("launcher.") to it.displayName) }
@@ -995,62 +1155,227 @@ internal fun ModelProfileEditorPage(
                     label,
                     checked = current?.launcher == id,
                     onClick = {
-                        updateTier(tierKey) {
+                        onUpdateTier(tierKey) {
                             if (it.launcher == id) it else it.copy(launcher = id, model = "", effort = "", permissionMode = "")
                         }
                     },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_model_profiles_tier_launcher))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_model_profiles_tier_launcher))
         }
         is ProfilePicker.TierEffort -> {
-            val tierKey = activePicker.tierKey
+            val tierKey = picker.tierKey
             val current = draft.tiers.firstOrNull { it.key == tierKey }
             val actions = listOf(
                 JAction(
                     stringResource(R.string.settings_model_profiles_purpose_follow_default),
                     checked = current?.effort.isNullOrEmpty(),
-                    onClick = { updateTier(tierKey) { it.copy(effort = "") } },
+                    onClick = { onUpdateTier(tierKey) { it.copy(effort = "") } },
                 )
             ) + ModelProfileRules.EFFORT_LEVELS.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
                     checked = current?.effort == level,
-                    onClick = { updateTier(tierKey) { it.copy(effort = level) } },
+                    onClick = { onUpdateTier(tierKey) { it.copy(effort = level) } },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_src_model_effort))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_src_model_effort))
         }
         is ProfilePicker.TierSpeed -> {
-            val tierKey = activePicker.tierKey
+            val tierKey = picker.tierKey
             val current = draft.tiers.firstOrNull { it.key == tierKey }
             val actions = ModelProfileRules.TIER_SPEEDS.map { speed ->
                 JAction(
                     tierSpeedDisplayLabel(res, speed),
                     checked = (current?.speed.orEmpty().let { if (it == "standard") "" else it }) == speed,
-                    onClick = { updateTier(tierKey) { it.copy(speed = speed) } },
+                    onClick = { onUpdateTier(tierKey) { it.copy(speed = speed) } },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_model_profiles_tier_speed))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_model_profiles_tier_speed))
         }
         is ProfilePicker.TierPermissionMode -> {
-            val tierKey = activePicker.tierKey
+            val tierKey = picker.tierKey
             val current = draft.tiers.firstOrNull { it.key == tierKey }
             val actions = listOf(
                 JAction(
                     stringResource(R.string.settings_model_profiles_purpose_follow_default),
                     checked = current?.permissionMode.isNullOrEmpty(),
-                    onClick = { updateTier(tierKey) { it.copy(permissionMode = "") } },
+                    onClick = { onUpdateTier(tierKey) { it.copy(permissionMode = "") } },
                 )
             ) + ModelProfileRules.PERMISSION_MODES.map { mode ->
                 JAction(
                     permissionModeDisplayLabel(res, mode),
                     checked = current?.permissionMode == mode,
-                    onClick = { updateTier(tierKey) { it.copy(permissionMode = mode) } },
+                    onClick = { onUpdateTier(tierKey) { it.copy(permissionMode = mode) } },
                 )
             }
-            JActionSheet(actions, onDismiss = { picker = null }, title = stringResource(R.string.settings_model_profiles_permission_mode))
+            JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_model_profiles_permission_mode))
+        }
+        is ProfilePicker.PurposeModel -> {
+            val purposeId = picker.purposeId
+            val current = draft.purposes[purposeId] ?: ModelProfilePurposeDraft()
+            val req = profilePurposeModelRequest(purposeId, current, catalogPurposes, providers, models, providersApi)
+            val list = req?.let { modelState.lists[it.key] }
+            if (req != null && list != null && list.locked == null) {
+                val catalogPurpose = catalogPurposes.firstOrNull { it.id == purposeId }
+                val inherited = if (current.provider.isEmpty()) catalogPurpose?.effective?.model.orEmpty()
+                else providers.firstOrNull { it.id == current.provider }?.model.orEmpty()
+                ProfileModelSheet(
+                    req = req,
+                    providerName = providers.firstOrNull { it.id == req.providerId }?.displayName ?: req.providerId,
+                    list = list,
+                    selected = current.model,
+                    inheritedModel = inherited,
+                    inherit = current.provider.isEmpty(),
+                    loading = modelState.loading[req.key] == true,
+                    error = modelState.errors[req.key],
+                    onPick = { picked -> onUpdatePurpose(purposeId) { it.copy(model = picked) } },
+                    onRefresh = { onRefreshModels(req) },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+        is ProfilePicker.TierModel -> {
+            val tierKey = picker.tierKey
+            val current = draft.tiers.firstOrNull { it.key == tierKey }
+            val req = current?.let { profileTierModelRequest(it.launcher, catalogPurposes, providers, models, providersApi) }
+            val list = req?.let { modelState.lists[it.key] }
+            if (current != null && req != null && list != null && list.locked == null) {
+                ProfileModelSheet(
+                    req = req,
+                    providerName = providers.firstOrNull { it.id == req.providerId }?.displayName ?: current.launcher,
+                    list = list,
+                    selected = current.model,
+                    inheritedModel = providers.firstOrNull { it.id == req.providerId }?.model.orEmpty(),
+                    inherit = false,
+                    loading = modelState.loading[req.key] == true,
+                    error = modelState.errors[req.key],
+                    onPick = { picked -> onUpdateTier(tierKey) { it.copy(model = picked) } },
+                    onRefresh = { onRefreshModels(req) },
+                    onDismiss = onDismiss,
+                )
+            }
         }
         null -> Unit
     }
+}
+
+@Composable
+private fun ProfileModelField(
+    value: String,
+    inheritedModel: String,
+    defaultLabel: String,
+    providerName: String,
+    list: ProviderModels?,
+    loading: Boolean,
+    error: UiText?,
+    enabled: Boolean,
+    testTagPrefix: String,
+    onPickSheet: () -> Unit,
+    onChange: (String) -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    if (list?.locked != null) {
+        JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.xs)) {
+            JRow(
+                title = stringResource(R.string.settings_src_model_model),
+                value = value.ifEmpty { defaultLabel },
+                subtitle = list.locked,
+                subtitleLines = 3,
+                enabled = false,
+                chevron = false,
+                trailing = { JIcon(PersonaIcons.locked, stringResource(R.string.settings_src_model_locked), tint = PersonaTheme.palette.ink3) },
+            )
+        }
+    } else if (list != null && list.models.isNotEmpty()) {
+        val picked = list.models.firstOrNull { it.id == value }
+        val defaultDetail = inheritedModel.takeIf(String::isNotBlank)
+            ?: list.models.firstOrNull { it.isDefault }?.let { it.resolved?.takeIf(String::isNotBlank) ?: it.label }
+        JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.xs)) {
+            JRow(
+                title = stringResource(R.string.settings_src_model_model),
+                value = picked?.label ?: value.ifEmpty { defaultLabel },
+                subtitle = when {
+                    picked != null -> picked.detailLine()
+                    value.isNotEmpty() -> stringResource(R.string.settings_src_model_not_listed)
+                    else -> defaultDetail
+                },
+                modifier = Modifier.testTag("$testTagPrefix-picker"),
+                enabled = enabled,
+                onClick = onPickSheet,
+                trailing = if (loading) ({ JSpinner() }) else null,
+            )
+        }
+    } else if (loading) {
+        JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.xs)) {
+            JRow(
+                title = stringResource(R.string.settings_src_model_model),
+                subtitle = stringResource(R.string.settings_src_model_list_loading, providerName),
+                chevron = false,
+                trailing = { JSpinner() },
+            )
+        }
+    } else {
+        JTextField(
+            value = value,
+            onValueChange = onChange,
+            modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xs).testTag(testTagPrefix),
+            label = stringResource(R.string.settings_src_model_model),
+            placeholder = defaultLabel,
+            singleLine = true,
+            enabled = enabled,
+        )
+        if (value.trim().let { it.isNotEmpty() && ModelPanel.typedModelId(it) == null }) {
+            ModelIdValidationNotice(
+                suggestion = ModelPanel.suggestModelId(value, list?.models.orEmpty()),
+                enabled = enabled,
+                onUseSuggestion = onChange,
+            )
+        }
+        if (error != null && onRetry != null) {
+            Row(Modifier.fillMaxWidth().padding(top = Tokens.Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                JInlineStatus(stringResource(R.string.settings_src_model_list_failed, error.text()), Modifier.weight(1f), tone = InlineTone.Failed)
+                JButton(stringResource(R.string.settings_src_retry), onRetry, enabled = enabled, kind = JButtonKind.Secondary, size = JButtonSize.Small)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileModelSheet(
+    req: ProfileModelRequest,
+    providerName: String,
+    list: ProviderModels,
+    selected: String,
+    inheritedModel: String,
+    inherit: Boolean,
+    loading: Boolean,
+    error: UiText?,
+    onPick: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val machine = list.machine.ifBlank { null }
+    val defaultDetail = inheritedModel.takeIf(String::isNotBlank)
+        ?: list.models.firstOrNull { it.isDefault }?.let { it.resolved?.takeIf(String::isNotBlank) ?: it.label }
+    JModelSheet(
+        note = when {
+            req.isApi -> stringResource(R.string.settings_src_model_sheet_note_api, providerName)
+            machine == null && inherit -> stringResource(R.string.settings_src_model_sheet_note_inherit, providerName)
+            machine == null -> stringResource(R.string.settings_src_model_sheet_note_default, providerName)
+            inherit -> stringResource(R.string.settings_src_model_sheet_note_inherit_from, providerName, machine)
+            else -> stringResource(R.string.settings_src_model_sheet_note_default_from, providerName, machine)
+        },
+        models = list.models,
+        selected = selected,
+        defaultDetail = defaultDetail,
+        loading = loading,
+        error = error?.text(),
+        onPick = onPick,
+        onRefresh = onRefresh,
+        onDismiss = onDismiss,
+        custom = true,
+        acceptsCustomId = { ModelPanel.typedModelId(it) != null },
+        suggestCustomId = { ModelPanel.suggestModelId(it, list.models) },
+    )
 }

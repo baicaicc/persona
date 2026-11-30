@@ -285,6 +285,10 @@
     <string name="settings_src_model_not_listed">Not in the list</string>
     <string name="settings_src_model_follow_extension">Use the extension\'s default</string>
     <string name="settings_src_model_list_failed">Couldn\'t load the model list: %1$s</string>
+    <string name="settings_src_model_sheet_note_api">Models reported by %1$s. Default uses this provider\'s default model. Type an ID for one that isn\'t listed.</string>
+    <string name="settings_src_model_invalid_id">Use a model ID, not spaces or shell punctuation.</string>
+    <string name="settings_src_model_use_suggestion">Use “%1$s”</string>
+    <string name="settings_src_reset_to_default">Reset to default</string>
     <string name="settings_src_model_form_note">Leave blank to inherit. Saving only changes the configuration and makes no model request; a chat\'s temporary choice can still override the default.</string>
     <string name="settings_src_model_plugin_note">Only picks a model this extension offers; the extension\'s own provider and credentials aren\'t changed.</string>
     <string name="settings_src_model_plugin_title">Extension model</string>

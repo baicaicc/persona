@@ -2406,7 +2406,13 @@ nonisolated struct APIClient: Sendable {
         var options: [String]?
         var `default`: JSONValue?
         var value: JSONValue?
+        var ignoredValue: String? = nil
         var id: String { key }
+
+        enum CodingKeys: String, CodingKey {
+            case key, title, detail, type, options, `default`, value
+            case ignoredValue = "ignored_value"
+        }
     }
     struct ClaudeSettingsResponse: Decodable { var settings: [ClaudeSetting] }
     func claudeSettings(machine: String) async throws -> [ClaudeSetting] {

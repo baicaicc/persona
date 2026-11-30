@@ -83,6 +83,7 @@
   "permission_mode_hint_inbox": "Without a choice here, Inbox chats use Default permissions and never inherit Agents' Full access. Plan is unavailable because it blocks required Persona tools. Applies to new chats and stopped chats when they resume; running chats keep their mode.",
   "api_models": "Available models",
   "api_model_id": "Model ID",
+  "api_model_other": "Enter another model ID…",
   "api_model_hint": "Choose a discovered model or enter any model ID. Your edits are not saved until you choose Save.",
   "api_models_loading": "Loading models…",
   "api_effort_hint": "These reasoning options are reported for this model. A current value not in the list is kept.",

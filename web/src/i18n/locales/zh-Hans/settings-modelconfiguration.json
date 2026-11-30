@@ -83,6 +83,7 @@
   "permission_mode_hint_inbox": "若未在此单独指定，收件箱对话将采用「默认权限」，且不会继承 Agents 的「完全访问」。由于「计划模式」会拦截必需的 Persona 工具，因此不可选用。此设置适用于新对话以及停止后恢复的对话，正在运行的对话将保持原有模式。",
   "api_models": "可选模型",
   "api_model_id": "模型 ID",
+  "api_model_other": "手动输入其他模型 ID…",
   "api_model_hint": "可选择已发现的模型，或手动输入任意模型 ID。点击「保存」前，所做的更改不会被保存。",
   "api_models_loading": "正在加载模型…",
   "api_effort_hint": "此处显示该模型支持的思考强度选项；若当前值不在列表中，也将予以保留。",

@@ -396,4 +396,37 @@ struct ModelConfigurationModelTests {
         #expect(body["launcher"] == nil && body["effort"] == nil)
         #expect(body["title"] as? String == "早报")
     }
+
+    @Test func claudeSettingDecodesIgnoredValueForInvalidCodexConfigModel() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/machines/m1/codex-settings", json: #"{"settings":[{"key":"model","title":"Default model","detail":"config.toml sets \"GPT-6.2 Sol\", which isn't a valid model ID.","type":"enum","options":["gpt-6.2-sol","codex-mini-latest"],"ignored_value":"GPT-6.2 Sol"}]}"#)
+        let settings = try await hub.client.codexSettings(machine: "m1")
+        let model = try #require(settings.first)
+        #expect(model.type == "enum")
+        #expect(model.options == ["gpt-6.2-sol", "codex-mini-latest"])
+        #expect(model.ignoredValue == "GPT-6.2 Sol")
+    }
+
+    @Test func discoverSavedProviderModelsMapsModelsAndSurfacesErrors() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/launchers/discover") { req in
+            let body = try JSONSerialization.jsonObject(with: req.body ?? Data()) as? [String: Any]
+            let name = body?["name"] as? String
+            if name == "broken" {
+                return Data(#"{"models":[],"error":"bad api key"}"#.utf8)
+            }
+            #expect(name == "custom")
+            return Data(#"{"models":[{"id":"gpt-6.2-sol","title":"GPT-6.2 Sol","efforts":["low","high"],"default_effort":"high"}]}"#.utf8)
+        }
+        let ok = try await hub.client.discoverSavedProviderModels(name: "custom")
+        #expect(ok.agent == "api")
+        #expect(ok.models.map(\.id) == ["gpt-6.2-sol"])
+        #expect(ok.models.first?.displayName == "GPT-6.2 Sol")
+        #expect(ok.models.first?.efforts == ["low", "high"])
+        #expect(ok.models.first?.defaultEffort == "high")
+
+        await #expect(throws: APIError.self) {
+            _ = try await hub.client.discoverSavedProviderModels(name: "broken")
+        }
+    }
 }
