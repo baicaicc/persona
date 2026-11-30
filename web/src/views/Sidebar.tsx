@@ -446,9 +446,21 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing />;
   };
 
-  const recentRow = (c: Session) => (
-    <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} hint={directionHint(counts.get(c.session_id), t) || undefined} hintFull keepTrailing showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />
-  );
+  // a chat's counts (in progress, waiting on you) stay beside its ⋯ (#6214); a plain chat's time gives way to it on hover
+  const recentRow = (c: Session) => {
+    const hint = directionHint(counts.get(c.session_id), t) || undefined;
+    return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />;
+  };
+
+  // All Persona chats: the last row of the recent chats' fill, or a row of its own beside the 常驻 groups
+  const allChatsRow = assistant ? (
+    <NavRow k="history" reg={reg} hover={hover} active={activeKey === "history" || allChats !== null} to={{ name: "history" }} go={openAllChats} icon="list"
+        label={t("sidebar.all_chats")}
+        hintCount={unarchived > 0 ? {
+          n: unarchived,
+          label: t("sidebar.unarchived_chat_count", { count: unarchived }),
+        } : undefined} />
+  ) : null;
 
   return (
     <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
@@ -525,10 +537,14 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   <SidebarConversationArrange rows={ownChats} row={recentRow} onClose={() => setArranging(false)} />
                 </Suspense>
               ) : recent.length > 0 && (directions.length === 0 ? (
-                // with no 常驻 chats there is one list: no Recent level over it, its rows one indent in like the section's
-                <>
-                  {recent.map(recentRow)}
-                </>
+                // with no 常驻 chats there is one list, on a group's fill as the Agents' groups are; All Persona chats is its
+                // last row
+                <InGroupFill.Provider value>
+                  <div className={GROUP_FILL}>
+                    {recent.map(recentRow)}
+                    {allChatsRow}
+                  </div>
+                </InGroupFill.Provider>
               ) : (
                 <>
                   <SubHeading label={t("sidebar.recent_chats")} folded={recentFolded} onToggle={toggleRecent} help={t("sidebar.recent_chats_help")} tally={recentFolded && <UnreadTally n={unreadRecent} />} />
@@ -539,14 +555,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   </Collapse>
                 </>
               ))}
-              {assistant && (
-                <NavRow k="history" reg={reg} hover={hover} active={activeKey === "history" || allChats !== null} to={{ name: "history" }} go={openAllChats} icon="list"
-                  label={t("sidebar.all_chats")}
-                  hintCount={unarchived > 0 ? {
-                    n: unarchived,
-                    label: t("sidebar.unarchived_chat_count", { count: unarchived }),
-                  } : undefined} />
-              )}
+              {(directions.length > 0 || recent.length === 0) && allChatsRow}
             </div>
           </Section>
         )}
