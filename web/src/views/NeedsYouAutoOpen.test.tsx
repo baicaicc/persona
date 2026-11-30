@@ -47,8 +47,6 @@ describe("Needs you auto-open on Main chat entry (#17061)", () => {
   function renderExpandedEntry() {
     act(() => root.render(
       <PersonaRow
-        reg={() => () => {}}
-        hover={() => {}}
         active={false}
         go={() => (event) => event.preventDefault()}
         main={main}

@@ -1,6 +1,6 @@
-// Once the hub answers with a roster, the sidebar's head names the current assistant. With exactly one installed
-// assistant it is a static title; with several it opens the roster, followed by appearance, the other hubs, Settings and
-// Disconnect. Adding another assistant stays in Settings › Assistants. The remembered identity keeps the static title
+// Once the hub answers with a roster, the sidebar's head names the current assistant. It opens a menu: the roster (with
+// several assistants), the pages used now and then (Scheduled tasks, Knowledge, Machines, Settings), appearance, the
+// other hubs and Disconnect. Adding another assistant stays in Settings › Assistants. The remembered identity keeps the static title
 // while the roster loads or a temporary read fails. A hub without a roster keeps the earlier product row (AppMark,
 // Persona and the hub's connection status) and its original menu.
 // The current pick is kept per hub (lib/manager-choice.ts), including while its roster loads after a reload.
@@ -24,9 +24,9 @@ import { ASSISTANT_MENU_WIDTH } from "../ui/menu-model";
 import { useDisconnect } from "./DisconnectBrowser";
 import { hubMenuItems, useHubs } from "./hub-menu";
 import { lazyDialog } from "./LazyOverlay";
-import { here, hostOf, hubTitle } from "../lib/hubs";
 import type { ShownCode } from "./ManagerInstall";
 import { setTheme, useTheme, type Theme } from "./theme";
+import type { NavPage } from "./SidebarParts";
 
 // New assistant and the install code open only on a click: their chunk (shared with Settings › Assistants) loads on the
 // first open, not with the first screen (src/startup-preload.ts FIRST_SCREEN_BUDGET).
@@ -48,8 +48,11 @@ export function switchAssistant(m: Manager, route: Route) {
   toast(t("sidebar.switched_to", { name: m.name }), "ok");
 }
 
-type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route };
+/** `pages`: the pages the menu holds as rows (Scheduled tasks, Knowledge, Machines, Settings: Sidebar.tsx MENU_PAGES),
+ *  `activeKey` the open one's key. */
+type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string };
 const NO_BADGES: Record<string, number> = {};
+const NO_PAGES: NavPage[] = [];
 
 // The status dot's colours, matching AssistantAvatar's (its disc is replaced by the look's face for the default
 // assistant, but the corner marks read the same).
@@ -185,15 +188,13 @@ function useAssistantList(route: Route, badges: Record<string, number>, open: bo
   return { items, dialogs, asking, now };
 }
 
-const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges }: SwitcherProps & { badges: Record<string, number> }) {
+const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, badges, pages = NO_PAGES, activeKey }: SwitcherProps & { badges: Record<string, number> }) {
   const menu = useMenu();
-  const hubMenu = useMenu();
   const theme = useTheme();
   const roster = useRoster();
   const current = useShownManager();
   const hubs = useHubs();
   const otherHubs = hubMenuItems(hubs);
-  const currentHub = hubs.find((hub) => hub.url === here());
   const disconnect = useDisconnect();
   const list = useAssistantList(route, badges, Boolean(menu.anchor));
   const { now, asking } = list;
@@ -201,7 +202,6 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   const currentRecord = managerOf(roster, current);
   const known = currentRecord?.installing ? null : currentRecord;
   const me = useAssistantIdentity();
-  const several = multiManager(roster);
   const hasAssistant = me !== null;
   const linked = phase === "online";
   const othersWaiting = Object.entries(badges).some(([id, n]) => id !== current && n > 0);
@@ -212,16 +212,30 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
     { k: "dark", label: t("sidebar.theme_dark"), icon: "moon" },
   ];
 
+  // the pages used now and then (Sidebar.tsx MENU_PAGES), right under the assistants; Settings is one of them
+  const pageRows: MenuItem[] = pages.map((p, i) => ({
+    key: `page:${p.k}`,
+    label: p.label,
+    icon: p.icon,
+    hint: p.hint,
+    badge: typeof p.badge === "number" ? p.badge : undefined,
+    badgeLabel: p.badgeLabel,
+    checked: p.k === activeKey,
+    divider: i === 0 && hasAssistant,
+    onSelect: () => navigate(p.to),
+  }));
+  const settingsRow = pages.some((p) => p.k === "settings");
   const items: MenuItem[] = [
     ...(hasAssistant ? list.items : []),
+    ...pageRows,
     // the three looks as rows of their own under a small title, as the row's menu had them: a submenu would open over
     // the rows under it on a narrow screen (a phone, a zoomed page) and hide Settings and Disconnect
     ...(hasAssistant ? [{ key: "appearance", label: t("sidebar.appearance"), heading: true, divider: true, onSelect: () => {} }] : []),
     ...themes.map((x) => ({ key: x.k, label: x.label, icon: x.icon, checked: theme === x.k, onSelect: () => setTheme(x.k) })),
     // the other hubs in this browser's list (#1014); none, and the menu is as before
     ...otherHubs,
-    { key: "settings", label: t("sidebar.nav_settings"), icon: "gear", divider: otherHubs.length > 0, onSelect: () => navigate({ name: "settings" }) },
-    { key: "logout", label: t("sidebar.disconnect"), icon: "logout", danger: true, onSelect: disconnect.start },
+    ...(settingsRow ? [] : [{ key: "settings", label: t("sidebar.nav_settings"), icon: "gear" as const, divider: otherHubs.length > 0, onSelect: () => navigate({ name: "settings" }) }]),
+    { key: "logout", label: t("sidebar.disconnect"), icon: "logout", danger: true, divider: settingsRow, onSelect: disconnect.start },
   ];
 
   const name = me?.name ?? "Persona";
@@ -231,7 +245,8 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
   // changes this face too), not the first-letter disc every other assistant keeps (#6401). While the roster loads, keep
   // the remembered default flag so the head does not flash a green first-letter circle before the roster arrives.
   const isDefaultAssistant = !!me && (roster ? me.id === roster.default : Boolean(me.isDefault));
-  const headClass = "flex w-full items-center gap-2.5 rounded-control p-1.5 text-left";
+  const quiet = linked && !!assistantLine && tone === "green";
+  const headClass = "flex max-w-full items-center gap-2.5 rounded-control p-1.5 text-left";
   const headBody = (
     <>
       {me ? (
@@ -243,9 +258,10 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
       ) : (
         <AppMark size={32} radius={8} className="shadow-hairline" />
       )}
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0">
         <span className="block truncate text-[13px] leading-tight font-medium text-ink">{name}</span>
-        <span id={statusId} className="flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3">
+        {/* only what is not as usual (offline, connecting, an assistant away): online says nothing, its green mark says it */}
+        <span id={statusId} className={cx("flex items-center gap-1.5 truncate text-[11px] leading-tight text-ink-3", quiet && "sr-only")}>
           {/* the hub out of reach matters more than the assistant's own state: its line and dot take the place */}
           {assistantLine && linked ? (
             <span className="truncate">{assistantLine}</span>
@@ -259,32 +275,6 @@ const SwitcherRow = memo(function SwitcherRow({ phase, online, total, route, bad
       </span>
     </>
   );
-  if (me && !several) {
-    return (
-      <div data-assistant-title={me.id}>
-        <div role="heading" aria-level={2} aria-label={name} aria-describedby={statusId} className={headClass}>
-          {headBody}
-        </div>
-        {otherHubs.length > 0 && (
-          <div className="flex justify-end pr-1">
-            <button
-              type="button"
-              onClick={hubMenu.open}
-              aria-haspopup="menu"
-              aria-expanded={Boolean(hubMenu.anchor)}
-              aria-label={t("hubs.group_title")}
-              className="touch-hit inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-submeta font-medium text-ink-3 hover:bg-hover hover:text-ink"
-            >
-              <Icon name="hub" size={12} />
-              <span className="max-w-32 truncate">{currentHub ? hubTitle(currentHub) : hostOf(here())}</span>
-              <Icon name="chevron" size={10} stroke={2} />
-            </button>
-            {hubMenu.anchor && <Menu anchor={hubMenu.anchor} onClose={hubMenu.close} width={220} header={t("hubs.group_title")} items={otherHubs} />}
-          </div>
-        )}
-      </div>
-    );
-  }
   return (
     <>
       <button

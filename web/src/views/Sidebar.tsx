@@ -53,7 +53,7 @@ import { sameManager, useShownManager } from "../lib/manager-choice";
 import { agentGroupLabel, agentTreeState, buildTodoTree, shareTree, worstTreeState, type TodoTree } from "../lib/todo-tree";
 import { openTodoFromTag, sortTodos, TODO_STATUS_INFO, TODO_TONE_CLASS, type TodoStatus } from "../lib/todos";
 import type { Machine, Session } from "../lib/types";
-import { Collapse, cx, EASE, Kbd, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../ui/atoms";
+import { Collapse, cx, EASE, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../ui/atoms";
 import { StateTally, StatusMark } from "../ui/StatusMark";
 import { Icon } from "../ui/icons";
 import { HubNoticeLine as HubNoticeLineContent } from "./agents/HubNoticeRow";
@@ -336,6 +336,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   );
   const unarchived = allConversations.length;
   const { phase, online, total, main: mainConversation, sections, more } = useNavPages();
+  // the pages used now and then are rows of the assistant's menu at the head; the grid keeps the ones checked every day
+  const { gridPages, gridMore, menuPages } = useMemo(() => splitMenuPages(sections.find((g) => !g.id)?.pages ?? [], more), [sections, more]);
   const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
   // a phone's drawer has the pages as two rows of icons, so its first screen reaches the Agents (#1996)
   const narrow = useMedia(NARROW);
@@ -436,18 +438,19 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   return (
     <aside data-sidebar-root className="flex h-full w-full flex-col bg-canvas">
       <div className="px-2.5 pt-2.5">
-        <div className={cx("flex items-center gap-1", hideCollapse ? "mb-1" : "mb-2")}>
-          <div className="min-w-0 flex-1"><AssistantSwitcher phase={phase} online={online} total={total} route={route} /></div>
+        {/* the head: the assistant (its menu holds the pages used now and then: Scheduled tasks, Knowledge, Machines,
+            Settings), then search (⌘K) and the main chat as icons beside it, then the fold to the rail */}
+        <div className={cx("flex items-center gap-0.5", hideCollapse ? "mb-1" : "mb-2")}>
+          <div className="min-w-0 flex-1"><AssistantSwitcher phase={phase} online={online} total={total} route={route} pages={menuPages} activeKey={activeKey} /></div>
+          {!hideCollapse && (
+            <button type="button" onClick={onSearch} aria-label={t("sidebar.search_sessions")} title={`${t("sidebar.search_sessions")} ${searchHint}`} className="touch-hit flex size-7 shrink-0 items-center justify-center rounded-control text-ink-2 transition-[background-color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.96]">
+              <Icon name="search" size={16} stroke={1.8} />
+            </button>
+          )}
+          <PersonaRow active={activeKey === "persona"} go={go} main={assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation} chord={bindings.persona} waiting={mainWaiting.count} onMenu={onMainMenu} />
           {/* folds the column to the rail of icons (a wide screen; macOS desktop hosts it in MacBayTools; the drawer closes by its scrim) */}
           {!narrow && !hideCollapse && <CollapseButton collapsed={false} chord={bindings["left-sidebar"]} />}
         </div>
-        {!hideCollapse && (
-          <button type="button" onClick={onSearch} className="touch-hit mb-1 flex h-8 w-full items-center gap-2 rounded-control bg-inset px-2.5 text-left shadow-hairline transition-colors hover:bg-hover">
-            <Icon name="search" size={12} stroke={2} className="text-ink-3" />
-            <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">{t("sidebar.search_sessions")}</span>
-            <span className="hidden sm:inline-flex [@media(hover:none)]:hidden"><Kbd>{searchHint}</Kbd></span>
-          </button>
-        )}
       </div>
 
       {/* scroll-pt: a row reached by Tab doesn't stop under the pinned Persona row — about 62px with its 主对话 line
@@ -456,20 +459,14 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
           column, so the usage popover that opens upward over it from the bottom is never drawn under them */}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={nav} data-sidebar-rows onMouseLeave={() => hover(null)} className="relative isolate flex min-h-0 flex-1 flex-col scroll-pt-16 px-2.5">
-        {/* the main conversation is the column's first row, Main chat with the home symbol, and only there (#2004, #5109); it
-            stays at the top while the rest scrolls (#5581), with a solid divider above the scrollable rows */}
-        <div data-sidebar-sticky className="sticky top-0 z-30 flex shrink-0 flex-col gap-px bg-canvas pt-1">
-          <PersonaRow reg={reg} hover={hover} active={activeKey === "persona"} go={go} main={assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation} chord={bindings.persona} waiting={mainWaiting.count} onMenu={onMainMenu} />
-          <span aria-hidden data-persona-divider className="mx-2 my-1 h-px shrink-0 bg-line" />
-        </div>
         <div ref={track} data-row-scroller data-sidebar-scroller className="relative min-h-0 flex-1 -mx-2.5 overflow-y-auto overscroll-contain px-2.5 pb-3">
         {highlight}
-        {/* a phone's drawer has Pages as its grid of icons; every other group (#9071) is a section, as on a wide screen */}
-        {narrow && <NavGrid showHubNotice={active} pages={sections.find((g) => !g.id)?.pages ?? []} more={more} activeKey={activeKey} go={go} onNavigate={onNavigate} />}
+        {/* Pages are a grid of icons, on a wide screen as in a phone's drawer; every other group (#9071) is a section */}
+        <NavGrid showHubNotice={active} pages={gridPages} more={gridMore} activeKey={activeKey} go={go} onNavigate={onNavigate} />
         <Suspense fallback={null}><SidebarSpacesLazy route={route} reg={reg} hover={hover} activeKey={activeKey} go={go} /></Suspense>
         {sections
-          .filter((g) => (g.id ? g.pages.length > 0 : !narrow))
-          .map((g, i) => <PageGroup showHubNotice={active} key={g.id || "pages"} group={g} more={g.id ? [] : more} first={i === 0 && !narrow} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}
+          .filter((g) => g.id && g.pages.length > 0)
+          .map((g) => <PageGroup showHubNotice={active} key={g.id} group={g} more={[]} first={false} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}
 
         {chats && (
           <Section
@@ -641,12 +638,26 @@ function PageGroup({ showHubNotice, group, more, first, reg, hover, activeKey, g
   );
 }
 
-/** How many columns the phone's page grid has for `n` pages: two even rows (8 → 4 + 4), at most 5 to a row. */
+/** How many columns the page grid has for `n` pages: one row up to 5, then two even rows (8 → 4 + 4), at most 5 to a row. */
 export function navGridColumns(n: number): number {
-  return Math.max(1, Math.min(5, Math.ceil(n / 2)));
+  return Math.max(1, n <= 5 ? n : Math.min(5, Math.ceil(n / 2)));
 }
 
-/** The pages as two rows of icons in a phone's drawer: one tap away like the list, a third of its height. */
+/** The pages the assistant's menu at the head holds, in its order: set up now and then, not checked every day. */
+export const MENU_PAGES = ["routines", "kb", "machines", "settings"] as const;
+const IN_MENU = new Set<string>(MENU_PAGES);
+
+/** Splits the Pages group (and its More) into the grid's pages and the head menu's (MENU_PAGES, wherever they were arranged). */
+export function splitMenuPages(pages: NavPage[], more: NavPage[]): { gridPages: NavPage[]; gridMore: NavPage[]; menuPages: NavPage[] } {
+  const all = [...pages, ...more];
+  return {
+    gridPages: pages.filter((p) => !IN_MENU.has(p.k)),
+    gridMore: more.filter((p) => !IN_MENU.has(p.k)),
+    menuPages: MENU_PAGES.flatMap((k) => all.filter((p) => p.k === k)),
+  };
+}
+
+/** The pages as a row or two of icons, in the sidebar and a phone's drawer: one tap away like a list, a third of its height. */
 export function NavGrid({ showHubNotice, pages, more = [], activeKey, go, onNavigate }: { showHubNotice?: boolean; pages: NavPage[]; more?: NavPage[]; activeKey: string; go: GoFn; onNavigate?: () => void }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const moreActive = more.some((p) => p.k === activeKey);
@@ -693,8 +704,9 @@ export function NavGrid({ showHubNotice, pages, more = [], activeKey, go, onNavi
           <span className={cx("w-full truncate text-center text-[11px] leading-tight", moreActive ? "font-medium text-ink" : "text-ink-2")}>{t("sidebar.more_pages")}</span>
         </button>
       )}
-      {showHubNotice && settingsIndex >= 0 && (
-        <div className="col-span-full empty:hidden" style={{ gridRowStart: Math.floor(settingsIndex / columns) + 2 }}>
+      {showHubNotice && (
+        // under Settings' row while Settings is in the grid, under the grid once it is in the head's menu
+        <div className="col-span-full empty:hidden" style={settingsIndex >= 0 ? { gridRowStart: Math.floor(settingsIndex / columns) + 2 } : undefined}>
           <HubNoticeLine onNavigate={onNavigate} />
         </div>
       )}
