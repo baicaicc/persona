@@ -1,6 +1,6 @@
 import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
-import { chooseAgentSort, saveAgentsDisplay, shareGrouping, useAgentSort, useAgentsDisplay, useAgentsDisplayEditable, useBotmuxHidden, useBotmuxShown, useHubGrouping, useShowFilter, type AgentSort, type AgentsDisplay, type DisplayChange } from "../lib/agents-display";
+import { chooseAgentRowStyle, chooseAgentSort, saveAgentsDisplay, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useAgentsDisplayEditable, useBotmuxHidden, useBotmuxShown, useHubGrouping, useShowFilter, type AgentSort, type AgentsDisplay, type DisplayChange } from "../lib/agents-display";
 import { useBotmuxMode } from "../lib/botmux-mode";
 import { activityOrder, priorityOrder, priorityTrees, useActivityDates, useActivityRanks } from "../lib/agent-sort";
 import { useSidebarEngaged } from "../lib/sidebar-engaged";
@@ -88,7 +88,7 @@ import { NoComputers, useAddComputer } from "./machines/AddComputerEntry";
 import { BADGE_CLASS, DOT_CLASS, splitMenuPages, type GoFn, GroupCount, HISTORY_ICON, holdsRow, morePagesMenu, type NavPage, type NodeMenuFn, pageIconStyle, pageLabel, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, GroupFoldButton, useActiveKey, useGo, useNavPages } from "./SidebarParts";
 import { NavPageIcon } from "./extensions/NavPageIcon";
 import { InGroupFill, NavRow, PersonalAgents, PersonaRow, SessionRow, SubHeading, unreadShown } from "./SidebarRows";
-import { GROUP_FILL } from "./SidebarTree";
+import { GROUP_FILL, groupFill } from "./SidebarTree";
 import { GroupBranch, LooseSection, MachineSection, RepoMachineSection, SessionTally, ShellSpaceSection, type SpaceMenuFn, type WorkspaceTreeActions, SpaceSection, TodoTreeView } from "./SidebarTree";
 import { CollapseButton, PagesTally } from "./SidebarRail";
 import type { PageSection } from "../lib/sidebar-pages";
@@ -816,7 +816,14 @@ function ListMenuButton({ open, onClick }: { open: boolean; onClick: React.Mouse
 }
 
 /** What the ⋯ switches show: the hub's answer (null when unread or an older hub), the order and the Filter switch. */
-type ListDisplay = { value: AgentsDisplay | null; sort: AgentSort; filter: boolean };
+type ListDisplay = { value: AgentsDisplay | null; sort: AgentSort; filter: boolean; rowStyle: AgentRowStyle };
+// the iPhone's four row styles (#18851), in its order and words
+const ROW_STYLE_CHOICES: { k: AgentRowStyle; label: () => string; icon: IconName }[] = [
+  { k: "avatar", label: () => t("sidebar.style_avatar"), icon: "person" },
+  { k: "compact", label: () => t("sidebar.style_compact"), icon: "list" },
+  { k: "cards", label: () => t("sidebar.style_cards"), icon: "square" },
+  { k: "list", label: () => t("sidebar.style_list"), icon: "menu" },
+];
 const SORTS: { k: AgentSort; label: () => string; icon: IconName }[] = [
   { k: "priority", label: () => t("sidebar.sort_priority"), icon: "flag" },
   { k: "updated", label: () => t("sidebar.sort_updated"), icon: "clock" },
@@ -837,6 +844,8 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces 
   return [
     { key: "sort-heading", label: t("sidebar.sort_title"), heading: true, divider: true, onSelect: () => {} },
     ...SORTS.map((o): MenuItem => ({ key: `sort-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.sort === o.k, keepOpen: true, onSelect: () => { chooseAgentSort(o.k); hover(null); } })),
+    { key: "style-heading", label: t("sidebar.style_title"), heading: true, divider: true, onSelect: () => {} },
+    ...ROW_STYLE_CHOICES.map((o): MenuItem => ({ key: `style-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.rowStyle === o.k, keepOpen: true, onSelect: () => { chooseAgentRowStyle(o.k); hover(null); } })),
     ...(filterable ? [{ key: "show-filter", label: t("sidebar.show_list_filter"), icon: "filter" as const, checked: display.filter, keepOpen: true, divider: true, onSelect: () => set({ show_filter: !display.filter }) }] : []),
     ...(emptyWorkspaces ? [{ key: "show-empty-workspaces", label: t("sidebar.show_empty_workspaces"), icon: "folder" as const, checked: emptyWorkspaces.show, keepOpen: true, divider: !sortable && !filterable, onSelect: () => { emptyWorkspaces.onToggle(); hover(null); } }] : []),
     ...(archives ? [{ key: "archived", label: t("agentmenus.archived_agents"), icon: "archive" as const, divider: hasDisplay, onSelect: () => { navigate({ name: "agent-archives" }); onNavigate?.(); hover(null); } }] : []),
@@ -981,6 +990,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   // The activity order (Settings › Agents), held still while the pointer or the keyboard is in the sidebar; off, the
   // hub pages newest first for its cursors but the sidebar presents the same stable herdr order as the complete list.
   const sort = useAgentSort();
+  const rowStyle = useAgentRowStyle();
   const engaged = useSidebarEngaged(groupsRef);
   const byUpdate = sort === "updated" && grouping !== "state";
   const listMenu = useMenu();
@@ -988,7 +998,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   // priority: the hub's rank, then the latest update (#18750); otherwise the stable structural order
   const rowOrder = useMemo(() => (sort === "priority" && grouping !== "state" ? { compare: priorityOrder() } : machineSessionPresentation(machines)), [machines, sort, grouping]);
   const rowNeedsYou = useCallback((s: Session) => s.view ? s.view.counted === true : runtimeNeedsYou(s) && !rowCards(getState().interactions, s.machine_id, s.session_id).heldOnly, []);
-  const listItems = agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, filter: showFilter } });
+  const listItems = agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, filter: showFilter, rowStyle } });
   const pagedHeldRows = useMemo(() => {
     if (listQuery.trim()) return [];
     return Object.values(visit.snapshots).filter((s) =>
@@ -1293,6 +1303,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // The activity order (Settings › Agents), held still while the pointer or the keyboard is in the sidebar; off, the
   // stable structural order of #11801. By status keeps its own order either way.
   const sort = useAgentSort();
+  const rowStyle = useAgentRowStyle();
   const groupsRef = useRef<HTMLDivElement>(null);
   const engaged = useSidebarEngaged(groupsRef);
   const byUpdate = sort === "updated" && shownGrouping !== "state";
@@ -1518,7 +1529,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // the list menu, the paged list's too (agentListItems); with nothing in it the menu's button goes
   const listItems = agentListItems({
     archives, hover, onNavigate,
-    display: { value: displayValue, sort, filter: showFilter },
+    display: { value: displayValue, sort, filter: showFilter, rowStyle },
     emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
   });
 
@@ -1581,8 +1592,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       {pinnedAgents.length > 0 && (
         <Section title={<span className="flex items-center gap-1"><Icon name="pin" size={10} stroke={2.2} />{t("sidebar.pinned_section")}</span>} folded={pinnedFolded} onToggle={togglePinned} right={<SessionTally sessions={pinnedAgents} folded={pinnedFolded} />}>
           {/* the rows on one rounded fill, no frame and no rules between them, as the phone's groups */}
-          <InGroupFill.Provider value>
-          <div className={GROUP_FILL}>
+          <InGroupFill.Provider value={rowStyle !== "cards"}>
+          <div className={groupFill(rowStyle)}>
           {pinnedAgents.map((s) => {
             const key = `s:${s.machine_id}/${s.session_id}`;
             if (chatList) {

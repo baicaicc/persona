@@ -5,7 +5,8 @@ import { formatList, t } from "../i18n";
 import { awaitsReply, justFinished, sessionSource, sourceName } from "../lib/agent-groups";
 import { addSection, arrangeSessions, assignSection, GROUP_LABEL, isDefaultView, providerLabel, refreshAgentSessions, removeSection, resetView, setView, SHOW_LABEL, SORT_LABEL, toggleProvider, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, viewOf, type AgentPrefs, type AgentSession, type GroupBy, type ShowMode, type SortBy } from "../lib/agents";
 import { stateName } from "../lib/state-labels";
-import { activityOf, backgroundWaiting, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortTime, stateOf, tabLabel } from "../lib/format";
+import { useAgentRowStyle } from "../lib/agents-display";
+import { activityOf, backgroundWaiting, baseName, externalLink, sessionDisplayTab, sessionTitle, sessionTitleDetail, shortTime, stateOf, tabLabel } from "../lib/format";
 import { useHerdrTabName } from "../lib/agents-display";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { pickMainChat } from "../lib/handoff";
@@ -129,6 +130,13 @@ type NavRowProps = { onMenu?: (at: MenuAt, el: HTMLElement, button: boolean) => 
 /** Rows on a group's fill (SidebarTree GROUP_FILL): the sidebar's gliding hover box is drawn behind the fill, so such a
  *  row lights itself on hover, the same colour. */
 export const InGroupFill = createContext(false);
+
+/** State cards' stripe down a card's side: its state's colour, grey when nothing goes on. */
+type Stripe = "needs" | "error" | "working" | "done" | "idle";
+const STRIPE: Record<Stripe, string> = { needs: "var(--attention)", error: "var(--red)", working: "var(--orange)", done: "var(--green)", idle: "var(--line-strong)" };
+function stripeOf(st: string, phase: string, working: boolean): Stripe {
+  return phase === "error" ? "error" : st === "needs_you" ? "needs" : st === "working" || working ? "working" : st === "unread" ? "done" : "idle";
+}
 
 export const NavRow = memo(function NavRow({ k, reg, hover, active, to, go, icon, navIconUrl, agent, label, badge, badgeTone, badgeLabel, hint, hintCount, title, onMenu, menuLabel, dot, color }: NavRowProps) {
   const inFill = useContext(InGroupFill);
@@ -496,6 +504,10 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const stateMark = <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} />;
   // an Agent's own row (not a Persona chat's): the one-line list of the phone's Compact List
   const thin = showState && !s.assistant;
+  // the row style the list is drawn in (#18851): the one-line list, or the phone's other three for an Agent's row
+  const chosenStyle = useAgentRowStyle();
+  const style = thin ? chosenStyle : "list";
+  const preview = style === "list" ? "" : (s.last_text ?? "").replace(/\s+/g, " ").trim();
   // a Persona chat's row (the sidebar's chat mark, the same on every row): no mark before its title, its working arc or
   // unread dot at the end as an Agent row's state
   const chatRow = !showState && icon === "chat";
@@ -550,7 +562,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       aria-current={active ? "page" : undefined}
       // a touch screen: rows a finger can hit (44), and room at the end for the ⋯ that is always there; the open row
       // keeps its ⋯ too, so it has room for it
-      className={cx("relative z-10 flex w-full items-center gap-2 rounded-[7px] px-2 sidebar-row transition-transform duration-150 active:scale-[0.98] [@media(pointer:coarse)]:min-h-11", active && CURRENT_ROW, inFill && !active && !onMenu && "hover:bg-hover", // room for "N agents" and the ⋯ beside it (instead of the ⋯'s own)
+      className={cx("relative z-10 flex w-full gap-2 rounded-[7px] px-2 sidebar-row transition-transform duration-150 active:scale-[0.98] [@media(pointer:coarse)]:min-h-11", style === "list" ? "items-center" : "items-start py-1.5", style === "cards" && "rounded-[9px] pl-3.5 shadow-hairline", style === "cards" && !active && "bg-surface", active && CURRENT_ROW, inFill && !active && !onMenu && "hover:bg-hover", // room for "N agents" and the ⋯ beside it (instead of the ⋯'s own)
         endRoom ? "pr-[108px] [@media(hover:none)]:pr-[120px]" : keepTrailing
           // the ⋯ is an in-flow slot of its own, so the anchor itself leaves no room for an overlay
           ? "pr-1 [@media(hover:none)]:pr-1"
@@ -559,7 +571,13 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
       {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark, its state, the title, then the
           time; a row without the agent's mark keeps the state in its own slot at the start */}
-      {thin ? (
+      {style === "cards" && <span aria-hidden className="absolute inset-y-2 left-1 w-1 rounded-full" style={{ background: STRIPE[stripeOf(st, phase, leadActive)] }} />}
+      {style === "avatar" ? (
+        <span className="relative mt-0.5 flex shrink-0">
+          <CodingAgentAvatar session={s} size={28} markSize={26} ring="canvas" />
+          <span className="absolute -top-1 -left-1 flex rounded-full bg-canvas p-px">{awaiting ? <StatusMark state="idle" /> : stateMark}</span>
+        </span>
+      ) : thin ? (
         <>
           <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
           {/* the state right after the agent's mark, before the title (the phone's row, Mail's unread dot): read down
@@ -577,7 +595,7 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
           workflow's start and end, so the mark does not fade in again */}
       {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} />}
-      {ultra || detail.length > 0 || stall || undelivered || !thin && (workflow || line || sideLine || childLine || plan) ? (
+      {ultra || detail.length > 0 || stall || undelivered || style !== "list" || !thin && (workflow || line || sideLine || childLine || plan) ? (
         <span className={cx("flex flex-1 flex-col", titleMin, titleFirst)}>
           {ultra ? (
             <span className="flex min-w-0 items-center gap-1">
@@ -595,6 +613,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
               {after}
             </span>
           )}
+          {/* Two lines and State cards: one line of what it last said; Avatar: two, then where it runs */}
+          {preview && <span className={cx("text-submeta leading-4 text-ink-3", style === "avatar" ? "line-clamp-2" : "truncate")}>{preview}</span>}
+          {style === "avatar" && (s.space_name || s.cwd) && <span className="truncate text-submeta leading-4 text-ink-3">{s.space_name || baseName(s.cwd)}</span>}
           {/* one line per Agent: what it said, a question's lead, side sessions and sub-agents are in its hover card; what
               went wrong (a stall, an undelivered message) and the details asked for in Settings still show */}
           {!thin && line && <SecondLine line={line} draft={!!draft} />}

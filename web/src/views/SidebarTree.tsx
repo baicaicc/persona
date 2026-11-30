@@ -12,6 +12,7 @@ import { machineWithHub } from "../lib/mesh";
 import { agentLabel } from "../lib/mentions";
 import { href, navigate, type Route } from "../lib/router";
 import { useStore } from "../lib/store";
+import { useAgentRowStyle, type AgentRowStyle } from "../lib/agents-display";
 import { treeStateLabel, type LooseGroup, type TodoTree, type TreeProject, type TreeAgent, type TreeState, type TreeTodo } from "../lib/todo-tree";
 import { findTodoForSpace, openTodoFromTag } from "../lib/todos";
 import type { AgentState, Machine, Session } from "../lib/types";
@@ -642,10 +643,13 @@ export function MachineSection({ m, shells, ...p }: { m: HerdrMachine; shells?: 
  *  rules between the rows: the phone's grouped list, which tells the groups apart without the boxes a card draws. */
 // Its corners are concentric with the rows' highlight inside it: the rows' 7 px radius plus its 4 px padding.
 export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p-1";
+/** State cards are cards of their own: no fill around them, a little room between them. */
+export const groupFill = (style: AgentRowStyle) => (style === "cards" ? "mt-1 flex flex-col gap-1.5" : GROUP_FILL);
 
 function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
   const mutes = useStore((st) => st.mutes);
   const [folded, toggle] = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds: holdsRow(sessions, activeKey) || Boolean(holdsExtra) });
+  const rowStyle = useAgentRowStyle();
   return (
     <div className={muted ? "mt-2" : "mt-3"}>
       {/* the title starts where the rows' marks do, inside the fill */}
@@ -658,8 +662,8 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
       </div>
       <Collapse open={!folded} sidebarFold>
         {/* Idle spaces holds workspaces, each on its own fill: no fill around them */}
-        <InGroupFill.Provider value={!muted}>
-          <div className={muted ? "flex flex-col gap-px" : GROUP_FILL} inert={folded || undefined}>{children}</div>
+        <InGroupFill.Provider value={!muted && rowStyle !== "cards"}>
+          <div className={muted ? "flex flex-col gap-px" : groupFill(rowStyle)} inert={folded || undefined}>{children}</div>
         </InGroupFill.Provider>
       </Collapse>
     </div>
