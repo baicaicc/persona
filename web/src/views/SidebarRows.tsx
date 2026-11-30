@@ -550,10 +550,15 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
           : cx(onMenu && (active ? "pr-8" : "group-hover/row:pr-8"), onMenu && "[@media(hover:none)]:pr-11"))}
     >
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
-      {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark first, the title, then the time
-          and its state's mark at the end; a row without the agent's mark keeps the state in its own slot at the start */}
+      {/* an Agent's row is one line, as the phone's Compact List: its coding agent's mark, its state, the title, then the
+          time; a row without the agent's mark keeps the state in its own slot at the start */}
       {thin ? (
-        <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
+        <>
+          <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />
+          {/* the state right after the agent's mark, before the title (the phone's row, Mail's unread dot): read down
+              the left edge, and never under the ⋯; a plain idle Agent leaves the column empty so titles stay aligned */}
+          <span className="flex size-3.5 shrink-0 items-center justify-center">{st === "idle" && !awaiting && !finished && !leadActive && phase !== "error" ? null : stateMark}</span>
+        </>
       ) : chatRow ? null : (
         <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
       )}
@@ -672,8 +677,6 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {source && source !== "terminal" && pendingCount === 0 && <SourceTag s={s} className={aside} />}
       {showState && !s.assistant && pendingCount === 0 && s.updated_at && <time dateTime={s.updated_at} className={cx("shrink-0 whitespace-nowrap text-submeta text-ink-3 tabular-nums", aside)}>{shortTime(s.updated_at)}</time>}
       {pendingCount > 0 && <span className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-attention tabular-nums", aside)}>{pendingCount}</span>}
-      {/* the state at the very end, in one column down the list; a plain idle Agent shows none (only what is not as usual) */}
-      {thin && <span className={cx("flex size-3.5 shrink-0 items-center justify-center", aside)}>{st === "idle" && !awaiting && !finished && !leadActive && phase !== "error" ? null : stateMark}</span>}
       {chatRow && <span className="flex size-3.5 shrink-0 items-center justify-center">{st === "working" || unseen || leadActive ? stateMark : null}</span>}
     </RowTag>
   );
