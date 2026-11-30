@@ -503,11 +503,13 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
           .map((g) => <PageGroup showHubNotice={active} key={g.id} group={g} reg={reg} hover={hover} activeKey={activeKey} go={go} />)}
 
         {chats && (
+          // a rule over each top-level section (Persona chats, Agents) parts them from what is above
+          <div className="mt-2 border-t border-line pt-2">
           <Section
             top
-            // right under the Pages grid, which ends in its own room: no section gap over it
+            // the rule above gives the room: no section gap over it
             first
-            title={t("sidebar.persona_chats")}
+            title={<span className={SECTION_TITLE}>{t("sidebar.persona_chats")}</span>}
             folded={personaFolded}
             onToggle={togglePersona}
             // New chat lives with the chats it makes (#3231, after #2303 moved it above the main chat): the compose icon at
@@ -558,6 +560,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               {(directions.length > 0 || recent.length === 0) && allChatsRow}
             </div>
           </Section>
+          </div>
         )}
 
         {allChats && <AllChatsPopover open onClose={closeAllChats} anchor={allChats} chats={listedChats} activeKey={activeKey} routeOf={chatRoute} />}
@@ -565,7 +568,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
         <PersonalAgents reg={reg} hover={hover} activeKey={activeKey} go={go} />
 
         {active && (workBrowserReady ? <PendingAgents route={route} reg={reg} hover={hover} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} />
-          : !(narrow && route.name === "agent-list") && <AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} workspaceActions={workspaceActions} foldable />)}
+          : !(narrow && route.name === "agent-list") && <div className="mt-4 border-t border-line pt-2"><AgentsBlock reg={reg} hover={hover} activeKey={activeKey} go={go} onNewAgent={onNewAgent} onNavigate={onNavigate} workspaceActions={workspaceActions} foldable /></div>)}
         {!workBrowserReady && <NavRow k="terminal" reg={reg} hover={hover} active={activeKey === "terminal"} to={{ name: "terminal" }} go={go} label={t("work-entry.title")} icon={HISTORY_ICON} />}
         </div>
       </div>
@@ -798,7 +801,10 @@ function AgentsBlock(props: AgentsBlockProps) {
 }
 
 /** The Agents block's title, the paged list's as the complete list's (#6662): unpinning changes nothing above the list. */
-const AGENTS_TITLE = "min-w-0 flex-1 text-[11px] font-semibold text-ink-3";
+/** A top-level section's title (Persona chats, Agents): the sidebar's largest words, a step above the machines and
+ *  workspaces inside them, so the sections read as sections and never as one more group. */
+const SECTION_TITLE = "text-base font-semibold text-ink";
+const AGENTS_TITLE = `min-w-0 flex-1 ${SECTION_TITLE}`;
 /** The title row's icon buttons (Filter, ⋯, +) sit 4 px apart: a touch screen gives each a real 44 px box, as the fold-all
  *  button has, since centred touch-hit squares would overlap and the later button would take the earlier one's taps. */
 const TITLE_ICON_TOUCH = "[@media(pointer:coarse)]:size-11";
@@ -1085,7 +1091,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     {/* the complete list's title row (#6662): fold all, the ⋯ with its sorts and the archived Agents, and "+" */}
     <div className={cx("group/sec relative", SESSION_LIST_STYLE.heading, TITLE_ROW_TOUCH)}>
       {foldable ? (
-        <button type="button" aria-expanded={!folded} onClick={toggleBlock} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left text-[11px] font-semibold text-ink-3 hover:text-ink-2">
+        <button type="button" aria-expanded={!folded} onClick={toggleBlock} className={`touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left ${SECTION_TITLE}`}>
           <span className="min-w-0 truncate">Agents</span>
           <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
         </button>
@@ -1540,7 +1546,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       {/* the sidebar's top-level heading box (#10637): its controls never make it taller than Pages' or Persona chats' */}
       <div className={cx("group/sec relative flex sidebar-heading items-center gap-1 px-2", TITLE_ROW_TOUCH)}>
         {foldable ? (
-          <button type="button" aria-expanded={!folded} onClick={toggleBlock} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left text-[11px] font-semibold text-ink-3 hover:text-ink-2">
+          <button type="button" aria-expanded={!folded} onClick={toggleBlock} className={`touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-left ${SECTION_TITLE}`}>
             <span className="min-w-0 truncate">Agents</span>
             <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
           </button>
