@@ -487,6 +487,9 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const titleMin = prefix || (hintFull && tail) ? ROW_TITLE_MIN : "min-w-0";
   // The tab's name gives way before the session title does.
   const titleFirst = tail ? "basis-auto" : undefined;
+  // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by, the code
+  // gives way first when the row is narrow
+  const after = prefix ? <span className={cx(prefixClass, "shrink-[20]")}>{prefix}</span> : null;
   // one ref per key, so letting go takes out only this row's entry (keyedRefs)
   const regRow = useMemo(() => reg(k), [reg, k]);
   // words left unsent in its box, once you are not in it (#5568): in place of what it asks or did
@@ -543,7 +546,6 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
       {/* the coding Agent's bare colored mark + bottom-right cutout hosting engine badge, before its state */}
       {showState && !s.assistant && <CodingAgentAvatar session={s} size={16} markSize={15} ring="canvas" />}
       <span className="flex size-3.5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? <StatusMark state={leadActive ? "working" : phase === "error" ? "error" : usageLimitLabel(s) && st === "unread" ? "idle" : st} awaiting={awaiting} finished={finished} waiting={backgroundWaiting(s)} /> : <Icon name={icon} size={12} className="text-ink-3" />}</span>
-      {prefix && <span className={prefixClass}>{prefix}</span>}
       {/* with the mark, the title sits in the column whether a second line shows or not: the same element through a
           workflow's start and end, so the mark does not fade in again */}
       {holdSides && <HoldSides mid={row.machine_id} sid={row.session_id} />}
@@ -555,10 +557,14 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
                 {displayTitle}
               </span>
               <UltraMark size={10} />
+              {after}
             </span>
           ) : (
-            <span className={cx("truncate text-[13px]", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && !usageLimitLabel(s) && "font-medium text-ink")}>
-              {displayTitle}
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className={cx("min-w-0 truncate text-[13px]", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && !usageLimitLabel(s) && "font-medium text-ink")}>
+                {displayTitle}
+              </span>
+              {after}
             </span>
           )}
           {line && <SecondLine line={line} draft={!!draft} />}
@@ -631,6 +637,13 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
         // unread reply takes the Agent rows' unread weight (#13425)
         <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, active || unread ? "font-medium text-ink" : "text-ink-2")}>
           {displayTitle}
+        </span>
+      ) : after ? (
+        <span className={cx("flex flex-1 items-baseline gap-1.5", titleMin, titleFirst)}>
+          <span className={cx("min-w-0 truncate text-meta", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && "font-medium text-ink")}>
+            {displayTitle}
+          </span>
+          {after}
         </span>
       ) : (
         <span className={cx("flex-1 truncate text-meta", titleMin, titleFirst, active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink-2", st === "unread" && !active && "font-medium text-ink")}>

@@ -58,6 +58,66 @@ export function priorityOrder(rank: ActivityRank = rankOf, dateOf: ActivityDate 
     rank(a) - rank(b) || byTime(dateOf(b), dateOf(a)) || a.session_id.localeCompare(b.session_id) || a.machine_id.localeCompare(b.machine_id);
 }
 
+/** The priority order applied to a whole grouping's tree (#18750), as the phone lists it: inside each machine (which keep
+ *  the hub's order, so a section does not jump), its spaces, nested spaces, tabs and repositories by their most urgent
+ *  agent (its rank), then their latest; the agents in each by `priorityOrder`. Pinned spaces still lead their machine
+ *  and a tab's panes keep their layout order. */
+export function priorityTrees(rank: ActivityRank = rankOf, dateOf: ActivityDate = sortDate) {
+  const byPriority = priorityOrder(rank, dateOf);
+  /** The most urgent rank among `sessions` and, for a tie, the latest time. */
+  const best = (sessions: readonly Session[]): { r: number; d: string } => {
+    let r = Number.MAX_SAFE_INTEGER, d = "";
+    for (const s of sessions) {
+      const x = rank(s);
+      if (x < r) r = x;
+      const at = dateOf(s);
+      if (timeMs(at) > timeMs(d)) d = at;
+    }
+    return { r, d };
+  };
+  const urgentFirst = <T,>(list: readonly T[], sessions: (x: T) => readonly Session[], id: (x: T) => string): T[] =>
+    list.map((x) => ({ x, b: best(sessions(x)), k: id(x) }))
+      .sort((a, b) => a.b.r - b.b.r || byTime(b.b.d, a.b.d) || a.k.localeCompare(b.k))
+      .map(({ x }) => x);
+
+  const space = (sp: HerdrSpace): HerdrSpace => ({
+    ...sp,
+    tabs: urgentFirst(sp.tabs, (tab) => tab.sessions, (tab) => tab.key),
+    children: urgentFirst(sp.children.map(space), (c) => c.tree, (c) => c.key),
+    loose: [...sp.loose].sort(byPriority),
+  });
+
+  /** "By machine". */
+  const machineTree = (tree: readonly HerdrMachine[]): HerdrMachine[] =>
+    tree.map((m) => {
+      const spaces = m.spaces.map(space);
+      const pinned = spaces.filter((sp) => sp.pinned);
+      const rest = spaces.filter((sp) => !sp.pinned);
+      const urgent = (list: HerdrSpace[]) => urgentFirst(list, (sp) => sp.tree, (sp) => sp.key);
+      return { ...m, spaces: [...urgent(pinned), ...urgent(rest)], other: [...m.other].sort(byPriority) };
+    });
+
+  /** "By project": the spaces by their most urgent agent (`arrangeSpaces` still puts the pinned ones first), "Other
+   *  agents" by priority. */
+  const projects = <T extends { spaces: readonly Space[]; loose: readonly Session[] }>(built: T): T =>
+    ({ ...built, spaces: urgentFirst(built.spaces.map((sp) => ({ ...sp, sessions: [...sp.sessions].sort(byPriority) })), (sp) => sp.sessions, (sp) => sp.key), loose: [...built.loose].sort(byPriority) });
+
+  const worktree = (w: RepoWorktree): RepoWorktree => ({
+    ...w,
+    sessions: [...w.sessions].sort(byPriority),
+    children: urgentFirst(w.children.map(worktree), (c) => c.tree, (c) => c.key).sort(byWorkspacePin),
+  });
+
+  /** "By repo": each machine's repositories by their most urgent agent; a repository's main checkout still first. */
+  const repoMachines = (list: readonly RepoMachine[]): RepoMachine[] =>
+    list.map((m) => ({
+      ...m,
+      repos: urgentFirst(m.repos.map((r) => ({ ...r, worktrees: r.worktrees.map(worktree) })), (r) => r.worktrees.flatMap((w) => w.tree), (r) => r.key).sort(byWorkspacePin),
+    }));
+
+  return { machineTree, projects, repoMachines };
+}
+
 /** The helpers for one clock. */
 export function activityOrder(dateOf: ActivityDate = sortDate) {
   /** The latest of the agents' times ("" for none). */
